@@ -90,7 +90,8 @@ class ReportEndpointTest extends BrowserTestBase {
     $rows = $recorder->list([], NULL);
     $this->assertCount(1, $rows);
     $this->assertSame('https://evil.example.test/…', $rows[0]['blocked'], 'A URL nobody authorized is kept as its origin: its path and query can carry anything.');
-    $this->assertSame('/checkout/1/review', $rows[0]['document_path']);
+    // The path as the browser had it, under the site's base path if any.
+    $this->assertSame(rtrim((string) parse_url($this->baseUrl, PHP_URL_PATH), '/') . '/checkout/1/review', $rows[0]['document_path']);
     $everything = json_encode(Query::run(\Drupal::database()->select('cppi_violation', 'v')->fields('v'))->fetchAll()) . json_encode(Query::run(\Drupal::database()->select('cppi_alert', 'a')->fields('a'))->fetchAll());
     $this->assertStringNotContainsString('4111', (string) $everything, 'The card number is stored nowhere.');
 

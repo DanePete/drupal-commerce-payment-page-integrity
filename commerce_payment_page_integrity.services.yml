@@ -31,8 +31,9 @@ services:
     class: Drupal\commerce_payment_page_integrity\Page\SensitivePageContext
   Drupal\commerce_payment_page_integrity\Page\SensitivePageContext: '@commerce_payment_page_integrity.sensitive_page_context'
 
+  # The engine's marked-routes provider, with Commerce's payment method form.
   commerce_payment_page_integrity.route_page_provider:
-    class: Drupal\commerce_payment_page_integrity\Page\RoutePageProvider
+    class: Drupal\commerce_payment_page_integrity\Commerce\CommerceRoutePageProvider
     tags:
       - { name: commerce_payment_page_integrity.sensitive_page_provider, priority: -100 }
 

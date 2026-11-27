@@ -441,7 +441,8 @@ settings, which this module would then depend on:
   detection, alerts and evidence. It refers to no Commerce class, service or
   entity; a unit test enforces that.
 - **The Commerce integration** (`src/Commerce`): which checkout steps are
-  payment pages, and the probe cart. It is one implementation of
+  payment pages, the probe cart, and when Commerce's form for adding a
+  payment method is worth checking. It implements
   `SensitivePageProviderInterface`.
 
 ### Which pages are sensitive
@@ -457,7 +458,9 @@ settings, which this module would then depend on:
   It analyzes a fresh plugin instance: the instance a flow entity holds is
   shared with the checkout form, and building its panes before the order is
   set on it would leave them without an order.
-- `RoutePageProvider`: routes listed in the settings.
+- `RoutePageProvider`: routes listed in the settings. The service is its
+  Commerce subclass, `CommerceRoutePageProvider`, which skips the form for
+  adding a payment method while no enabled gateway saves payment methods.
 
 Pages are identified by IDs such as `checkout.default.review`. The decision
 is cached per flow and invalidated by the flow's and the settings' cache

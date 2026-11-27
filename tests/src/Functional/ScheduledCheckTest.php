@@ -138,7 +138,8 @@ class ScheduledCheckTest extends BrowserTestBase {
     foreach (['report_only', 'enforce'] as $mode) {
       $this->config('commerce_payment_page_integrity.settings')->set('mode', $mode)->save();
       $summary = $check->run('manual');
-      $this->assertSame('ok', $summary['status'], $mode . ': ' . $summary['message']);
+      $details = json_encode(array_column($this->container->get(PageRepository::class)->loadAll(), 'last_check_message', 'page_id'));
+      $this->assertSame('ok', $summary['status'], $mode . ': ' . $summary['message'] . ' ' . $details);
     }
     $this->assertSame([], $this->container->get(AlertManager::class)->list(['type' => 'header_changed'], NULL));
 

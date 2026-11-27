@@ -115,7 +115,8 @@ class AdminFormatterTest extends UnitTestCase {
     $this->assertSame(['cppi-scroll-shell'], $shell['#attributes']['class']);
     $this->assertSame(['commerce_payment_page_integrity/admin'], $shell['#attached']['library']);
     $this->assertSame('container', $shell['region']['#type']);
-    $this->assertSame($table, $shell['region']['table']);
+    // The table keeps everything it had and takes the module's table class.
+    $this->assertSame($table + ['#attributes' => ['class' => ['cppi-table']]], $shell['region']['table']);
     $this->assertSame([
       'class' => ['cppi-scroll'],
       'role' => 'region',

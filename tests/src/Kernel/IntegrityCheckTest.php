@@ -363,7 +363,9 @@ class IntegrityCheckTest extends IntegrityKernelTestBase {
     // --uri makes its request for the host "default".
     $this->failPages = FALSE;
     $this->config('commerce_payment_page_integrity.settings')->set('monitor.base_url', '')->save();
+    // The check reads the main request, the first on the stack.
     $stack = $this->container()->get('request_stack');
+    $main = $stack->pop();
     $stack->push(Request::create('http://default/'));
     $summary = $check->run('cron');
     $this->assertSame('failed', $summary['status']);
@@ -374,6 +376,9 @@ class IntegrityCheckTest extends IntegrityKernelTestBase {
     $stack->push(Request::create('https://shop.example.test/'));
     $this->assertSame(self::BASE, $check->baseUrl());
     $stack->pop();
+    if ($main !== NULL) {
+      $stack->push($main);
+    }
 
     // Recovery marks the failure alerts as cleared; they stay for a person.
     $this->config('commerce_payment_page_integrity.settings')->set('monitor.base_url', self::BASE)->save();

@@ -4,11 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\commerce_payment_page_integrity\Page;
 
-use Drupal\commerce_payment\Entity\PaymentGatewayInterface;
-use Drupal\commerce_payment\Plugin\Commerce\PaymentGateway\SupportsStoredPaymentMethodsInterface;
-use Drupal\Component\Plugin\Exception\PluginException;
 use Drupal\Core\Config\ConfigFactoryInterface;
-use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Core\Routing\RouteProviderInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
@@ -26,24 +22,16 @@ use Symfony\Component\Routing\Exception\RouteNotFoundException;
 class RoutePageProvider implements SensitivePageProviderInterface {
 
   /**
-   * Commerce's form for saving a payment method, in the default settings.
-   */
-  protected const string PAYMENT_METHOD_ADD_ROUTE = 'entity.commerce_payment_method.add_form';
-
-  /**
    * Constructs a RoutePageProvider.
    *
    * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
    *   The config factory.
    * @param \Drupal\Core\Routing\RouteProviderInterface $routeProvider
    *   The route provider.
-   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
-   *   The entity type manager.
    */
   public function __construct(
     protected ConfigFactoryInterface $configFactory,
     protected RouteProviderInterface $routeProvider,
-    protected EntityTypeManagerInterface $entityTypeManager,
   ) {}
 
   /**
@@ -79,7 +67,7 @@ class RoutePageProvider implements SensitivePageProviderInterface {
    * {@inheritdoc}
    */
   public function cacheTags(): array {
-    return ['config:commerce_payment_page_integrity.settings', 'config:commerce_payment_gateway_list', 'route_match'];
+    return ['config:commerce_payment_page_integrity.settings', 'route_match'];
   }
 
   /**
@@ -138,7 +126,7 @@ class RoutePageProvider implements SensitivePageProviderInterface {
     }
     $methods = $route->getMethods();
     $get = !$methods || in_array('GET', $methods, TRUE);
-    $page = new SensitivePage(
+    return new SensitivePage(
       'route.' . $route_name,
       (string) new TranslatableMarkup('Route @route (@path)', ['@route' => $route_name, '@path' => $route->getPath()]),
       $route_name,
@@ -148,31 +136,6 @@ class RoutePageProvider implements SensitivePageProviderInterface {
       $get ? '' : (string) new TranslatableMarkup('The route does not answer GET requests.'),
       $this->id(),
     );
-    // Without a gateway that saves payment methods the form has nothing to
-    // offer, and checking it would only report the refusal at every check.
-    // The page keeps its policy, and is checked again once such a gateway is
-    // enabled.
-    if ($get && $route_name === self::PAYMENT_METHOD_ADD_ROUTE && !$this->storesPaymentMethods()) {
-      return $page->withoutProbe((string) new TranslatableMarkup('No enabled payment gateway saves payment methods, so customers are not offered this form. It is checked once one is enabled.'));
-    }
-    return $page;
-  }
-
-  /**
-   * Whether an enabled payment gateway saves payment methods.
-   */
-  protected function storesPaymentMethods(): bool {
-    foreach ($this->entityTypeManager->getStorage('commerce_payment_gateway')->loadByProperties(['status' => TRUE]) as $gateway) {
-      try {
-        if ($gateway instanceof PaymentGatewayInterface && $gateway->getPlugin() instanceof SupportsStoredPaymentMethodsInterface) {
-          return TRUE;
-        }
-      }
-      catch (PluginException) {
-        // A gateway whose plugin is gone saves nothing.
-      }
-    }
-    return FALSE;
   }
 
   /**
