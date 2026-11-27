@@ -1,0 +1,12 @@
+commerce_payment_page_integrity.script_add:
+  title: 'Add an external script source'
+  route_name: commerce_payment_page_integrity.script_add
+  appears_on:
+    - commerce_payment_page_integrity.scripts
+
+commerce_payment_page_integrity.run_check:
+  title: 'Run the check now'
+  route_name: commerce_payment_page_integrity.run_check
+  appears_on:
+    - commerce_payment_page_integrity.overview
+    - commerce_payment_page_integrity.pages

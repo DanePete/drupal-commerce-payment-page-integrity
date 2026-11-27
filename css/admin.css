@@ -1,0 +1,145 @@
+/**
+ * @file
+ * Admin screens of Commerce Payment Page Integrity.
+ *
+ * Long URLs, hashes and samples wrap inside table cells; a table that is
+ * still wider than the screen scrolls inside its own region instead of
+ * widening the page.
+ */
+
+/* Admin themes give links break-word, which wraps without letting a column
+   shrink; their :any-link rule ties with a single class and loads later. */
+.cppi-break,
+.cppi-break :any-link,
+:any-link.cppi-break {
+  overflow-wrap: anywhere;
+}
+
+/* A script title is a path or URL with no spaces to wrap at. */
+.page-title {
+  overflow-wrap: anywhere;
+}
+
+/* Admin themes hyphenate table cells, which lets a column shrink to a
+   syllable; words stay whole, and paths still wrap through .cppi-break. */
+.cppi-table td,
+.cppi-table th {
+  vertical-align: top;
+  hyphens: manual;
+}
+
+/* A cell that may break anywhere could otherwise shrink to a few letters. */
+.cppi-table td.cppi-break {
+  min-width: 8em;
+}
+
+.cppi-nowrap {
+  white-space: nowrap;
+}
+
+/* Severity is always spelled out; weight only reinforces it. */
+.cppi-severity--critical {
+  font-weight: bold;
+}
+
+.cppi-scroll-shell {
+  position: relative;
+}
+
+/*
+ * Relative, so visually hidden text in a cell cannot escape the region; a
+ * little room at the top, because a scrolling box also clips vertically and
+ * some admin themes trim the caption's line box to the letters.
+ */
+.cppi-scroll {
+  position: relative;
+  overflow-x: auto;
+  max-width: 100%;
+  padding-block-start: 0.25rem;
+}
+
+.cppi-scroll:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+/*
+ * The cue: a fade over the end of the line and a chevron beside the caption,
+ * shown by js/admin.js while columns remain off to the right. System colors
+ * follow the theme's color scheme.
+ */
+.cppi-scroll-cue {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: none;
+  width: 2rem;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, Canvas 85%);
+}
+
+/* A chevron drawn with borders, so it does not depend on the theme's font. */
+.cppi-scroll-cue::before {
+  position: absolute;
+  inset-block-start: 0.5rem;
+  inset-inline-end: 0.5rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  content: "";
+  transform: rotate(45deg);
+  border-block-start: 2px solid currentColor;
+  border-inline-end: 2px solid currentColor;
+}
+
+.cppi-scroll-shell--more .cppi-scroll-cue {
+  display: block;
+}
+
+[dir="rtl"] .cppi-scroll-cue {
+  background: linear-gradient(to left, transparent, Canvas 85%);
+}
+
+[dir="rtl"] .cppi-scroll-cue::before {
+  transform: rotate(-45deg);
+}
+
+/* Code is shown as written: a hyphen the browser adds would read as part
+   of it. */
+.cppi-excerpt {
+  overflow-x: auto;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  hyphens: manual;
+}
+
+/* Fills the cell it is in and is cut off there, without widening the
+   column: a width of 0 keeps it out of the table's minimum widths. */
+.cppi-excerpt-line {
+  display: block;
+  overflow: hidden;
+  width: 0;
+  min-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.875em;
+}
+
+/* Filters sit on one line when they fit, with the button beside them. */
+.cppi-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0 1rem;
+}
+
+.cppi-filters .form-item,
+.cppi-filters .form-actions {
+  max-width: 100%;
+  margin-block: 0 1rem;
+}
+
+/* A fixed cap, so a long option label cannot widen the filter row. */
+.cppi-filters select {
+  max-width: 20rem;
+}

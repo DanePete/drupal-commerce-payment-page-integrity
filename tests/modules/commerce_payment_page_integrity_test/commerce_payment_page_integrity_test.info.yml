@@ -1,0 +1,8 @@
+name: 'Commerce Payment Page Integrity test support'
+type: module
+description: 'Adds known scripts to checkout pages and fakes remote hosts, for the tests of Commerce Payment Page Integrity.'
+package: Testing
+core_version_requirement: ^11.3 || ^12
+hidden: true
+dependencies:
+  - commerce_payment_page_integrity:commerce_payment_page_integrity

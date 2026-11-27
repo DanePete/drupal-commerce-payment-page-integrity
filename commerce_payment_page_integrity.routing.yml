@@ -1,0 +1,133 @@
+commerce_payment_page_integrity.overview:
+  path: '/admin/commerce/config/payment/page-integrity'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity\Controller\OverviewController::overview'
+    _title: 'Payment page integrity'
+  requirements:
+    _permission: 'view payment page integrity'
+
+commerce_payment_page_integrity.scripts:
+  path: '/admin/commerce/config/payment/page-integrity/scripts'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity\Controller\ScriptListController::list'
+    _title: 'Payment page scripts'
+  requirements:
+    _permission: 'view payment page integrity'
+
+commerce_payment_page_integrity.script_add:
+  path: '/admin/commerce/config/payment/page-integrity/scripts/add'
+  defaults:
+    _form: '\Drupal\commerce_payment_page_integrity\Form\ScriptAddForm'
+    _title: 'Add an external script source'
+  requirements:
+    _permission: 'authorize payment page scripts'
+
+commerce_payment_page_integrity.script:
+  path: '/admin/commerce/config/payment/page-integrity/scripts/{script_id}'
+  defaults:
+    _form: '\Drupal\commerce_payment_page_integrity\Form\ScriptReviewForm'
+    _title_callback: '\Drupal\commerce_payment_page_integrity\Form\ScriptReviewForm::title'
+  requirements:
+    _permission: 'view payment page integrity'
+    script_id: '\d+'
+
+commerce_payment_page_integrity.pages:
+  path: '/admin/commerce/config/payment/page-integrity/pages'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity\Controller\PageListController::list'
+    _title: 'Payment pages'
+  requirements:
+    _permission: 'view payment page integrity'
+
+commerce_payment_page_integrity.page:
+  path: '/admin/commerce/config/payment/page-integrity/pages/{page_id}'
+  defaults:
+    _form: '\Drupal\commerce_payment_page_integrity\Form\PageBaselineForm'
+    _title_callback: '\Drupal\commerce_payment_page_integrity\Form\PageBaselineForm::title'
+  requirements:
+    _permission: 'view payment page integrity'
+    page_id: '[a-z0-9_.]{1,128}'
+
+commerce_payment_page_integrity.alerts:
+  path: '/admin/commerce/config/payment/page-integrity/alerts'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity\Controller\AlertListController::list'
+    _title: 'Payment page integrity alerts'
+  requirements:
+    _permission: 'view payment page integrity'
+
+commerce_payment_page_integrity.alert:
+  path: '/admin/commerce/config/payment/page-integrity/alerts/{alert_id}'
+  defaults:
+    _form: '\Drupal\commerce_payment_page_integrity\Form\AlertResponseForm'
+    _title_callback: '\Drupal\commerce_payment_page_integrity\Form\AlertResponseForm::title'
+  requirements:
+    _permission: 'view payment page integrity'
+    alert_id: '\d+'
+
+commerce_payment_page_integrity.violations:
+  path: '/admin/commerce/config/payment/page-integrity/reports'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity\Controller\ViolationListController::list'
+    _title: 'Policy violation reports'
+  requirements:
+    _permission: 'view payment page integrity'
+
+commerce_payment_page_integrity.history:
+  path: '/admin/commerce/config/payment/page-integrity/history'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity\Controller\HistoryController::list'
+    _title: 'Change history'
+  requirements:
+    _permission: 'view payment page integrity'
+
+commerce_payment_page_integrity.run_check:
+  path: '/admin/commerce/config/payment/page-integrity/check'
+  defaults:
+    _form: '\Drupal\commerce_payment_page_integrity\Form\RunCheckForm'
+    _title: 'Run the change and tamper check'
+  requirements:
+    _permission: 'respond to payment page integrity alerts+administer payment page integrity'
+
+commerce_payment_page_integrity.settings:
+  path: '/admin/commerce/config/payment/page-integrity/settings'
+  defaults:
+    _form: '\Drupal\commerce_payment_page_integrity\Form\SettingsForm'
+    _title: 'Payment page integrity settings'
+  requirements:
+    _permission: 'administer payment page integrity'
+
+commerce_payment_page_integrity.export:
+  path: '/admin/commerce/config/payment/page-integrity/export'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity\Controller\ExportController::page'
+    _title: 'Evidence export'
+  requirements:
+    _permission: 'view payment page integrity'
+
+commerce_payment_page_integrity.export_download:
+  path: '/admin/commerce/config/payment/page-integrity/export/{dataset}/{format}'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity\Controller\ExportController::download'
+  requirements:
+    _permission: 'view payment page integrity'
+    dataset: 'all|inventory|history|alerts|violations|pages'
+    format: 'csv|json'
+  options:
+    no_cache: TRUE
+
+commerce_payment_page_integrity.report:
+  path: '/payment-page-integrity/report/{page_id}/{signature}'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity\Controller\ReportController::receive'
+  methods: [POST]
+  requirements:
+    # Browsers deliver Content-Security-Policy violation reports here without
+    # credentials, from any visitor, so access is necessarily open. The path is
+    # signed per page, the controller caps size and rate, and every value
+    # received is treated as hostile.
+    _access: 'TRUE'
+    page_id: '[a-z0-9_.]{1,128}'
+    signature: '[A-Za-z0-9_-]{22,64}'
+  options:
+    no_cache: TRUE

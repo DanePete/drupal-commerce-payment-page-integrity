@@ -1,0 +1,29 @@
+authorized:
+  js:
+    js/authorized.js: {}
+  dependencies:
+    - core/drupal
+
+unauthorized:
+  js:
+    js/unauthorized.js: {}
+
+external:
+  js:
+    https://cdn.example.test/pay/v1/pay.js: { type: external, attributes: { defer: true } }
+
+sneaky:
+  js:
+    js/sneaky.js: {}
+
+ajax_unauthorized:
+  js:
+    js/ajax-unauthorized.js: {}
+
+dialog_unauthorized:
+  js:
+    js/dialog-unauthorized.js: {}
+
+gateway_sdk:
+  js:
+    https://js.gateway.example.test/v1/sdk.js: { type: external }

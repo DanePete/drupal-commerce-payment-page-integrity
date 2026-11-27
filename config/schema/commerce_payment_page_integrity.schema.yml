@@ -1,0 +1,214 @@
+commerce_payment_page_integrity.settings:
+  type: config_object
+  label: 'Commerce Payment Page Integrity settings'
+  mapping:
+    mode:
+      type: string
+      label: 'Policy mode'
+      constraints:
+        Choice:
+          choices:
+            - inventory
+            - report_only
+            - enforce
+    policy:
+      type: mapping
+      label: 'Payment page policy'
+      mapping:
+        strict_dynamic:
+          type: boolean
+          label: 'Use strict-dynamic'
+        monitor_descendants:
+          type: boolean
+          label: 'Report scripts loaded by authorized scripts from unauthorized origins'
+        allow_unsafe_eval:
+          type: boolean
+          label: 'Allow unsafe-eval'
+        local_sri:
+          type: boolean
+          label: 'Add Subresource Integrity to local scripts'
+        changed_script_action:
+          type: string
+          label: 'What happens to an authorized local script whose content changed'
+          constraints:
+            Choice:
+              choices:
+                - allow
+                - block
+        additional_directives:
+          type: sequence
+          label: 'Additional directives'
+          sequence:
+            type: mapping
+            label: 'Directive'
+            mapping:
+              directive:
+                type: string
+                label: 'Directive name'
+              sources:
+                type: sequence
+                label: 'Sources'
+                sequence:
+                  type: string
+                  label: 'Source expression'
+    reporting:
+      type: mapping
+      label: 'Violation reporting'
+      mapping:
+        reporting_api:
+          type: boolean
+          label: 'Send report-to and Reporting-Endpoints on HTTPS'
+        sample_percent:
+          type: integer
+          label: 'Percentage of payment page responses that ask for reports'
+          constraints:
+            Range:
+              min: 1
+              max: 100
+        client_limit:
+          type: integer
+          label: 'Reports accepted per client per minute'
+          constraints:
+            Range:
+              min: 1
+        global_limit:
+          type: integer
+          label: 'Reports accepted per minute in total'
+          constraints:
+            Range:
+              min: 1
+        max_body_bytes:
+          type: integer
+          label: 'Largest report body accepted, in bytes'
+          constraints:
+            Range:
+              min: 1024
+              max: 1048576
+        retention_days:
+          type: integer
+          label: 'Days to keep violation reports'
+          constraints:
+            Range:
+              min: 1
+    inventory:
+      type: mapping
+      label: 'Inventory'
+      mapping:
+        observe_live_traffic:
+          type: boolean
+          label: 'Inventory scripts from customer page views'
+        observe_interval:
+          type: integer
+          label: 'Seconds between inventory observations of one payment page'
+          constraints:
+            Range:
+              min: 0
+        max_pending_inline:
+          type: integer
+          label: 'Pending inline scripts recorded per page before reporting a dynamic inline script'
+          constraints:
+            Range:
+              min: 1
+    pages:
+      type: mapping
+      label: 'Sensitive pages, any provider'
+      mapping:
+        excluded:
+          type: sequence
+          label: 'Page IDs excluded'
+          sequence:
+            type: string
+            label: 'Page ID'
+        routes:
+          type: sequence
+          label: 'Other routes that are payment pages'
+          sequence:
+            type: string
+            label: 'Route name'
+    commerce:
+      type: mapping
+      label: 'Commerce checkout payment pages'
+      mapping:
+        checkout_steps:
+          type: sequence
+          label: 'Checkout steps that are payment pages in every checkout flow'
+          sequence:
+            type: string
+            label: 'Step ID'
+        detect_payment_panes:
+          type: boolean
+          label: 'Treat any checkout step holding a payment pane as a payment page'
+        payment_panes:
+          type: sequence
+          label: 'Checkout pane IDs that count as payment panes'
+          sequence:
+            type: string
+            label: 'Pane ID'
+        probe_live_gateways:
+          type: sequence
+          label: 'Live-mode payment gateways the scheduled check may select on its cart'
+          sequence:
+            type: string
+            label: 'Payment gateway ID'
+    monitor:
+      type: mapping
+      label: 'Change and tamper detection'
+      mapping:
+        enabled:
+          type: boolean
+          label: 'Run the scheduled check'
+        interval:
+          type: integer
+          label: 'Seconds between scheduled checks'
+          constraints:
+            Range:
+              min: 3600
+        risk_analysis_reference:
+          type: string
+          label: 'Targeted risk analysis reference'
+        base_url:
+          type: string
+          label: 'Storefront base URL the check requests'
+        file_hosts:
+          type: sequence
+          label: 'Other base URLs that serve this site''s files, such as a CDN'
+          sequence:
+            type: string
+            label: 'Base URL'
+        headers:
+          type: sequence
+          label: 'Security-impacting response headers to monitor'
+          sequence:
+            type: string
+            label: 'Header name'
+    alerts:
+      type: mapping
+      label: 'Alerts'
+      mapping:
+        emails:
+          type: sequence
+          label: 'Alert email recipients'
+          sequence:
+            type: email
+            label: 'Email address'
+        email_min_severity:
+          type: string
+          label: 'Lowest severity that is emailed'
+          constraints:
+            Choice:
+              choices:
+                - critical
+                - warning
+                - notice
+        email_hourly_limit:
+          type: integer
+          label: 'Alert emails sent per hour before the rest wait for the digest'
+          constraints:
+            Range:
+              min: 1
+        retention_days:
+          type: integer
+          label: 'Days to keep resolved alerts and change history'
+          constraints:
+            Range:
+              min: 365

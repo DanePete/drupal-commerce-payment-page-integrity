@@ -1,0 +1,18 @@
+parameters:
+  level: 8
+  paths:
+    - .
+  excludePaths:
+    analyseAndScan:
+      - vendor (?)
+      - node_modules (?)
+  fileExtensions:
+    - php
+    - module
+    - inc
+    - install
+  reportUnmatchedIgnoredErrors: false
+  treatPhpDocTypesAsCertain: false
+  ignoreErrors:
+    # new static() is how Drupal builds plugins and forms.
+    - "#^Unsafe usage of new static#"

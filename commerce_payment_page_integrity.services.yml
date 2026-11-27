@@ -1,0 +1,205 @@
+parameters:
+  commerce_payment_page_integrity.skip_procedural_hook_scan: true
+
+services:
+  _defaults:
+    autowire: true
+
+  logger.channel.commerce_payment_page_integrity:
+    parent: logger.channel_base
+    arguments: ['commerce_payment_page_integrity']
+
+  # Outbound requests of the scheduled check. Built by core's factory so that
+  # core's middleware (and the test runner's) applies; per-request limits are
+  # set by RemoteFetcher.
+  commerce_payment_page_integrity.http_client:
+    class: GuzzleHttp\Client
+    factory: ['@http_client_factory', 'fromOptions']
+    arguments:
+      - { timeout: 20, connect_timeout: 5, allow_redirects: false }
+
+  # Which pages are sensitive is decided by providers tagged
+  # commerce_payment_page_integrity.sensitive_page_provider; the engine never
+  # refers to Commerce directly.
+  commerce_payment_page_integrity.sensitive_page_resolver:
+    class: Drupal\commerce_payment_page_integrity\Page\SensitivePageResolver
+    tags:
+      - { name: service_collector, tag: commerce_payment_page_integrity.sensitive_page_provider, call: addProvider }
+  Drupal\commerce_payment_page_integrity\Page\SensitivePageResolver: '@commerce_payment_page_integrity.sensitive_page_resolver'
+
+  commerce_payment_page_integrity.sensitive_page_context:
+    class: Drupal\commerce_payment_page_integrity\Page\SensitivePageContext
+  Drupal\commerce_payment_page_integrity\Page\SensitivePageContext: '@commerce_payment_page_integrity.sensitive_page_context'
+
+  commerce_payment_page_integrity.route_page_provider:
+    class: Drupal\commerce_payment_page_integrity\Page\RoutePageProvider
+    tags:
+      - { name: commerce_payment_page_integrity.sensitive_page_provider, priority: -100 }
+
+  # The Commerce integration.
+  commerce_payment_page_integrity.commerce.checkout_page_provider:
+    class: Drupal\commerce_payment_page_integrity\Commerce\CheckoutPageProvider
+    tags:
+      - { name: commerce_payment_page_integrity.sensitive_page_provider, priority: 0 }
+  Drupal\commerce_payment_page_integrity\Commerce\CheckoutPageProvider: '@commerce_payment_page_integrity.commerce.checkout_page_provider'
+
+  commerce_payment_page_integrity.commerce.probe_cart:
+    class: Drupal\commerce_payment_page_integrity\Commerce\ProbeCart
+  Drupal\commerce_payment_page_integrity\Commerce\ProbeCart: '@commerce_payment_page_integrity.commerce.probe_cart'
+
+  commerce_payment_page_integrity.event_log:
+    class: Drupal\commerce_payment_page_integrity\History\EventLog
+  Drupal\commerce_payment_page_integrity\History\EventLog: '@commerce_payment_page_integrity.event_log'
+
+  commerce_payment_page_integrity.alert_manager:
+    class: Drupal\commerce_payment_page_integrity\Alert\AlertManager
+  Drupal\commerce_payment_page_integrity\Alert\AlertManager: '@commerce_payment_page_integrity.alert_manager'
+
+  commerce_payment_page_integrity.library_file_map:
+    class: Drupal\commerce_payment_page_integrity\Inventory\LibraryFileMap
+  Drupal\commerce_payment_page_integrity\Inventory\LibraryFileMap: '@commerce_payment_page_integrity.library_file_map'
+
+  commerce_payment_page_integrity.inventory:
+    class: Drupal\commerce_payment_page_integrity\Inventory\ScriptInventory
+  Drupal\commerce_payment_page_integrity\Inventory\ScriptInventory: '@commerce_payment_page_integrity.inventory'
+
+  commerce_payment_page_integrity.script_extractor:
+    class: Drupal\commerce_payment_page_integrity\Inventory\ScriptExtractor
+  Drupal\commerce_payment_page_integrity\Inventory\ScriptExtractor: '@commerce_payment_page_integrity.script_extractor'
+
+  commerce_payment_page_integrity.local_script_hasher:
+    class: Drupal\commerce_payment_page_integrity\Inventory\LocalScriptHasher
+  Drupal\commerce_payment_page_integrity\Inventory\LocalScriptHasher: '@commerce_payment_page_integrity.local_script_hasher'
+
+  commerce_payment_page_integrity.observation_collector:
+    class: Drupal\commerce_payment_page_integrity\Inventory\ObservationCollector
+  Drupal\commerce_payment_page_integrity\Inventory\ObservationCollector: '@commerce_payment_page_integrity.observation_collector'
+
+  commerce_payment_page_integrity.observation_recorder:
+    class: Drupal\commerce_payment_page_integrity\Inventory\ObservationRecorder
+  Drupal\commerce_payment_page_integrity\Inventory\ObservationRecorder: '@commerce_payment_page_integrity.observation_recorder'
+
+  commerce_payment_page_integrity.policy_builder:
+    class: Drupal\commerce_payment_page_integrity\Policy\PolicyBuilder
+  Drupal\commerce_payment_page_integrity\Policy\PolicyBuilder: '@commerce_payment_page_integrity.policy_builder'
+
+  commerce_payment_page_integrity.nonce_provider:
+    class: Drupal\commerce_payment_page_integrity\Policy\NonceProvider
+    autowire: false
+    arguments: ['@request_stack', '@?csp.nonce']
+  Drupal\commerce_payment_page_integrity\Policy\NonceProvider: '@commerce_payment_page_integrity.nonce_provider'
+
+  commerce_payment_page_integrity.report_endpoint:
+    class: Drupal\commerce_payment_page_integrity\Policy\ReportEndpoint
+  Drupal\commerce_payment_page_integrity\Policy\ReportEndpoint: '@commerce_payment_page_integrity.report_endpoint'
+
+  commerce_payment_page_integrity.script_authorizer:
+    class: Drupal\commerce_payment_page_integrity\Policy\ScriptAuthorizer
+  Drupal\commerce_payment_page_integrity\Policy\ScriptAuthorizer: '@commerce_payment_page_integrity.script_authorizer'
+
+  commerce_payment_page_integrity.payment_page_policy:
+    class: Drupal\commerce_payment_page_integrity\Policy\PaymentPagePolicy
+  Drupal\commerce_payment_page_integrity\Policy\PaymentPagePolicy: '@commerce_payment_page_integrity.payment_page_policy'
+
+  commerce_payment_page_integrity.violation_parser:
+    class: Drupal\commerce_payment_page_integrity\Report\ViolationReportParser
+  Drupal\commerce_payment_page_integrity\Report\ViolationReportParser: '@commerce_payment_page_integrity.violation_parser'
+
+  commerce_payment_page_integrity.violation_recorder:
+    class: Drupal\commerce_payment_page_integrity\Report\ViolationRecorder
+  Drupal\commerce_payment_page_integrity\Report\ViolationRecorder: '@commerce_payment_page_integrity.violation_recorder'
+
+  commerce_payment_page_integrity.host_resolver:
+    class: Drupal\commerce_payment_page_integrity\Monitor\HostResolver
+  Drupal\commerce_payment_page_integrity\Monitor\HostResolver: '@commerce_payment_page_integrity.host_resolver'
+
+  commerce_payment_page_integrity.url_guard:
+    class: Drupal\commerce_payment_page_integrity\Monitor\UrlGuard
+  Drupal\commerce_payment_page_integrity\Monitor\UrlGuard: '@commerce_payment_page_integrity.url_guard'
+
+  commerce_payment_page_integrity.remote_fetcher:
+    class: Drupal\commerce_payment_page_integrity\Monitor\RemoteFetcher
+  Drupal\commerce_payment_page_integrity\Monitor\RemoteFetcher: '@commerce_payment_page_integrity.remote_fetcher'
+
+  commerce_payment_page_integrity.probe_token:
+    class: Drupal\commerce_payment_page_integrity\Monitor\ProbeToken
+  Drupal\commerce_payment_page_integrity\Monitor\ProbeToken: '@commerce_payment_page_integrity.probe_token'
+
+  commerce_payment_page_integrity.probe_account:
+    class: Drupal\commerce_payment_page_integrity\Monitor\ProbeAccount
+  Drupal\commerce_payment_page_integrity\Monitor\ProbeAccount: '@commerce_payment_page_integrity.probe_account'
+
+  commerce_payment_page_integrity.page_repository:
+    class: Drupal\commerce_payment_page_integrity\Monitor\PageRepository
+  Drupal\commerce_payment_page_integrity\Monitor\PageRepository: '@commerce_payment_page_integrity.page_repository'
+
+  commerce_payment_page_integrity.integrity_check:
+    class: Drupal\commerce_payment_page_integrity\Monitor\IntegrityCheck
+  Drupal\commerce_payment_page_integrity\Monitor\IntegrityCheck: '@commerce_payment_page_integrity.integrity_check'
+
+  commerce_payment_page_integrity.evidence_exporter:
+    class: Drupal\commerce_payment_page_integrity\Export\EvidenceExporter
+    arguments:
+      $moduleList: '@extension.list.module'
+  Drupal\commerce_payment_page_integrity\Export\EvidenceExporter: '@commerce_payment_page_integrity.evidence_exporter'
+
+  commerce_payment_page_integrity.admin_formatter:
+    class: Drupal\commerce_payment_page_integrity\Admin\AdminFormatter
+  Drupal\commerce_payment_page_integrity\Admin\AdminFormatter: '@commerce_payment_page_integrity.admin_formatter'
+
+  commerce_payment_page_integrity.response_subscriber:
+    class: Drupal\commerce_payment_page_integrity\EventSubscriber\PaymentPageResponseSubscriber
+    arguments:
+      $router: '@router.no_access_checks'
+      $pathProcessor: '@path_processor_manager'
+    tags:
+      - { name: event_subscriber }
+
+  commerce_payment_page_integrity.uninstall_validator:
+    class: Drupal\commerce_payment_page_integrity\Uninstall\EvidenceUninstallValidator
+    tags:
+      - { name: module_install.uninstall_validator }
+
+  commerce_payment_page_integrity.settings_change_subscriber:
+    class: Drupal\commerce_payment_page_integrity\EventSubscriber\SettingsChangeSubscriber
+    tags:
+      - { name: event_subscriber }
+
+  # Ahead of BigPipe (0), after the render cache (100): on payment pages,
+  # placeholders render into the page, where their scripts are decided.
+  commerce_payment_page_integrity.placeholder_strategy:
+    class: Drupal\commerce_payment_page_integrity\Render\PaymentPagePlaceholderStrategy
+    tags:
+      - { name: placeholder_strategy, priority: 50 }
+
+  commerce_payment_page_integrity.asset_resolver:
+    class: Drupal\commerce_payment_page_integrity\Asset\PaymentPageAssetResolver
+    decorates: asset.resolver
+    public: false
+    arguments:
+      $inner: '@commerce_payment_page_integrity.asset_resolver.inner'
+
+  commerce_payment_page_integrity.js_collection_renderer:
+    class: Drupal\commerce_payment_page_integrity\Asset\PaymentPageJsCollectionRenderer
+    decorates: asset.js.collection_renderer
+    public: false
+    arguments:
+      $inner: '@commerce_payment_page_integrity.js_collection_renderer.inner'
+
+  commerce_payment_page_integrity.attachments_processor:
+    class: Drupal\commerce_payment_page_integrity\Render\PaymentPageAttachmentsProcessor
+    decorates: html_response.attachments_processor
+    public: false
+    arguments:
+      $inner: '@commerce_payment_page_integrity.attachments_processor.inner'
+
+  commerce_payment_page_integrity.authentication.probe:
+    class: Drupal\commerce_payment_page_integrity\Authentication\ProbeAuthenticationProvider
+    tags:
+      - { name: authentication_provider, provider_id: commerce_payment_page_integrity_probe, priority: 110, global: true }
+
+  commerce_payment_page_integrity.page_cache_request_policy.disallow_probe:
+    class: Drupal\commerce_payment_page_integrity\PageCache\DisallowProbeRequests
+    public: false
+    tags:
+      - { name: page_cache_request_policy }

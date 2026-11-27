@@ -1,0 +1,18 @@
+view payment page integrity:
+  title: 'View payment page integrity records'
+  description: 'See the payment page script inventory, the change history, alerts, policy violation reports and check results, and download the evidence export. Suitable for an assessor.'
+
+authorize payment page scripts:
+  title: 'Authorize payment page scripts'
+  description: 'Record the written justification for a payment page script and authorize, reject or revoke it (PCI DSS requirement 6.4.3).'
+  restrict access: true
+
+respond to payment page integrity alerts:
+  title: 'Respond to payment page integrity alerts'
+  description: 'Acknowledge and resolve alerts, and run the change- and tamper-detection check on demand (PCI DSS requirement 11.6.1).'
+  restrict access: true
+
+administer payment page integrity:
+  title: 'Administer payment page integrity'
+  description: 'Change the settings, including whether the payment page policy is enforced, and accept security header baselines.'
+  restrict access: true

@@ -1,0 +1,9 @@
+name: 'Commerce Payment Page Integrity'
+type: module
+description: 'Inventories, authorizes and monitors the scripts on Drupal Commerce payment pages, for PCI DSS 4.0.1 requirements 6.4.3 and 11.6.1.'
+package: Commerce
+core_version_requirement: ^11.3 || ^12
+configure: commerce_payment_page_integrity.settings
+dependencies:
+  - commerce:commerce_checkout
+  - commerce:commerce_payment

@@ -1,0 +1,59 @@
+mode: inventory
+policy:
+  strict_dynamic: true
+  monitor_descendants: true
+  allow_unsafe_eval: false
+  local_sri: true
+  changed_script_action: block
+  additional_directives: []
+reporting:
+  reporting_api: true
+  sample_percent: 100
+  client_limit: 60
+  global_limit: 1200
+  max_body_bytes: 65536
+  retention_days: 90
+inventory:
+  observe_live_traffic: true
+  observe_interval: 300
+  max_pending_inline: 25
+pages:
+  excluded: []
+  routes:
+    - entity.commerce_payment_method.add_form
+commerce:
+  checkout_steps:
+    - order_information
+    - review
+    - payment
+  detect_payment_panes: true
+  payment_panes:
+    - payment_information
+    - payment_process
+  probe_live_gateways: []
+monitor:
+  enabled: true
+  interval: 86400
+  risk_analysis_reference: ''
+  base_url: ''
+  file_hosts: []
+  headers:
+    - content-security-policy
+    - content-security-policy-report-only
+    - reporting-endpoints
+    - strict-transport-security
+    - x-frame-options
+    - x-content-type-options
+    - x-xss-protection
+    - referrer-policy
+    - permissions-policy
+    - cross-origin-opener-policy
+    - cross-origin-embedder-policy
+    - cross-origin-resource-policy
+    - access-control-allow-origin
+    - set-cookie
+alerts:
+  emails: []
+  email_min_severity: warning
+  email_hourly_limit: 20
+  retention_days: 400

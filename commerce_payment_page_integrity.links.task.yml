@@ -1,0 +1,47 @@
+commerce_payment_page_integrity.overview:
+  title: 'Overview'
+  route_name: commerce_payment_page_integrity.overview
+  base_route: commerce_payment_page_integrity.overview
+  weight: 0
+
+commerce_payment_page_integrity.scripts:
+  title: 'Scripts'
+  route_name: commerce_payment_page_integrity.scripts
+  base_route: commerce_payment_page_integrity.overview
+  weight: 1
+
+commerce_payment_page_integrity.pages:
+  title: 'Pages'
+  route_name: commerce_payment_page_integrity.pages
+  base_route: commerce_payment_page_integrity.overview
+  weight: 2
+
+commerce_payment_page_integrity.alerts:
+  title: 'Alerts'
+  route_name: commerce_payment_page_integrity.alerts
+  base_route: commerce_payment_page_integrity.overview
+  weight: 3
+
+commerce_payment_page_integrity.violations:
+  title: 'Violation reports'
+  route_name: commerce_payment_page_integrity.violations
+  base_route: commerce_payment_page_integrity.overview
+  weight: 4
+
+commerce_payment_page_integrity.history:
+  title: 'History'
+  route_name: commerce_payment_page_integrity.history
+  base_route: commerce_payment_page_integrity.overview
+  weight: 5
+
+commerce_payment_page_integrity.export:
+  title: 'Export'
+  route_name: commerce_payment_page_integrity.export
+  base_route: commerce_payment_page_integrity.overview
+  weight: 6
+
+commerce_payment_page_integrity.settings:
+  title: 'Settings'
+  route_name: commerce_payment_page_integrity.settings
+  base_route: commerce_payment_page_integrity.overview
+  weight: 10

@@ -1,0 +1,16 @@
+parameters:
+  commerce_payment_page_integrity_test.skip_procedural_hook_scan: true
+
+services:
+  # Resolves made-up hosts without DNS so the URL guard can be exercised.
+  commerce_payment_page_integrity.host_resolver:
+    class: Drupal\commerce_payment_page_integrity_test\FakeHostResolver
+    arguments: ['@state']
+
+  # Answers requests to *.example.test from state, so no test reaches the
+  # network.
+  commerce_payment_page_integrity_test.http_middleware:
+    class: Drupal\commerce_payment_page_integrity_test\FakeRemoteMiddleware
+    arguments: ['@state']
+    tags:
+      - { name: http_client_middleware }

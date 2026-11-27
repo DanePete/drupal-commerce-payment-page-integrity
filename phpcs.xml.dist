@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<ruleset name="commerce_payment_page_integrity">
+  <description>Coding standards for Commerce Payment Page Integrity: Drupal and DrupalPractice, warnings included.</description>
+  <arg name="extensions" value="engine,inc,info,install,module,php,profile,test,theme,txt,md,yml"/>
+  <file>.</file>
+  <exclude-pattern>vendor/*</exclude-pattern>
+  <exclude-pattern>node_modules/*</exclude-pattern>
+  <rule ref="Drupal"/>
+  <rule ref="DrupalPractice"/>
+</ruleset>

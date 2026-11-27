@@ -1,0 +1,16 @@
+commerce_payment_page_integrity_test.pay:
+  path: '/cppi-test/pay'
+  defaults:
+    _form: '\Drupal\commerce_payment_page_integrity_test\Form\PaymentForm'
+    _title: 'Pay'
+  requirements:
+    # A made-up payment page anyone may open, like a guest checkout.
+    _access: 'TRUE'
+
+commerce_payment_page_integrity_test.dialog:
+  path: '/cppi-test/dialog'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity_test\Controller\DialogController::dialog'
+  requirements:
+    # The terms dialog a payment page links to.
+    _access: 'TRUE'

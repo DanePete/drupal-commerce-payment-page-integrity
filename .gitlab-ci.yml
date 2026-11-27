@@ -1,0 +1,33 @@
+################
+# GitLabCI template for Drupal projects.
+#
+# The full documentation is on https://project.pages.drupalcode.org/gitlab_templates/
+################
+include:
+  - project: $_GITLAB_TEMPLATES_REPO
+    ref: $_GITLAB_TEMPLATES_REF
+    file:
+      - '/includes/include.drupalci.main.yml'
+      - '/includes/include.drupalci.variables.yml'
+      - '/includes/include.drupalci.workflows.yml'
+
+variables:
+  OPT_IN_TEST_NEXT_MAJOR: '1'
+  OPT_IN_TEST_PREVIOUS_MINOR: '1'
+  OPT_IN_TEST_MAX_PHP: '1'
+  # The module's own phpcs.xml.dist and phpstan.neon set the bar.
+  _PHPCS_EXTRA: ''
+
+# The phpunit job runs on MariaDB, the default; these run the same suites on
+# the other databases Drupal supports, at the newest version core supports.
+phpunit (PostgreSQL):
+  extends: phpunit
+  variables:
+    _TARGET_DB_TYPE: '$POSTGRESQL'
+    _TARGET_DB_VERSION: '$CORE_PGSQL_MAX'
+
+phpunit (SQLite):
+  extends: phpunit
+  variables:
+    _TARGET_DB_TYPE: '$SQLITE'
+    _TARGET_DB_VERSION: '$CORE_SQLITE_MAX'

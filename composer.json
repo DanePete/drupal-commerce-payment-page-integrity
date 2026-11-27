@@ -1,0 +1,39 @@
+{
+    "name": "drupal/commerce_payment_page_integrity",
+    "type": "drupal-module",
+    "description": "Script inventory and authorization, a Content-Security-Policy built from it, and change and tamper detection for Drupal Commerce payment pages (PCI DSS 4.0.1 requirements 6.4.3 and 11.6.1).",
+    "keywords": [
+        "Drupal",
+        "Commerce",
+        "PCI DSS",
+        "Content Security Policy",
+        "Subresource Integrity",
+        "e-skimming"
+    ],
+    "homepage": "https://www.drupal.org/project/commerce_payment_page_integrity",
+    "license": "GPL-2.0-or-later",
+    "authors": [
+        {
+            "name": "Dane Petersen",
+            "homepage": "https://www.drupal.org/u/deadnorth",
+            "role": "Maintainer"
+        }
+    ],
+    "support": {
+        "issues": "https://www.drupal.org/project/issues/commerce_payment_page_integrity",
+        "source": "https://git.drupalcode.org/project/commerce_payment_page_integrity"
+    },
+    "require": {
+        "php": ">=8.3",
+        "drupal/commerce": "^3.3 || ^4",
+        "drupal/core": "^11.3 || ^12",
+        "masterminds/html5": "^2.7"
+    },
+    "require-dev": {
+        "drupal/csp": "^2.2"
+    },
+    "suggest": {
+        "drupal/csp": "Lets the payment page policy be merged into the site-wide policy the Content-Security-Policy module manages, instead of being sent on its own.",
+        "drush/drush": "Drush 13.7 or later provides the payment-page-integrity:check, :status and :export commands."
+    }
+}

@@ -1,0 +1,6 @@
+commerce_payment_page_integrity.overview:
+  title: 'Payment page integrity'
+  description: 'Inventory, authorize and monitor the scripts on payment pages (PCI DSS 6.4.3 and 11.6.1).'
+  route_name: commerce_payment_page_integrity.overview
+  parent: commerce_payment.configuration
+  weight: 20

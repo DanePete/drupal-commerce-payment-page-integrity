@@ -1,0 +1,273 @@
+<?php
+
+/**
+ * @file
+ * Install, update and uninstall functions for Commerce Payment Page Integrity.
+ *
+ * Schema, install and uninstall stay procedural: core has no hook class
+ * equivalent for hook_schema(), hook_install() or hook_uninstall().
+ */
+
+declare(strict_types=1);
+
+use Drupal\commerce_payment_page_integrity\Alert\AlertManager;
+use Drupal\commerce_payment_page_integrity\History\EventLog;
+use Drupal\commerce_payment_page_integrity\Hook\PaymentPageIntegrityHooks;
+use Drupal\commerce_payment_page_integrity\Inventory\ScriptInventory;
+use Drupal\commerce_payment_page_integrity\Monitor\IntegrityCheck;
+use Drupal\commerce_payment_page_integrity\Monitor\PageRepository;
+use Drupal\commerce_payment_page_integrity\Monitor\ProbeAccount;
+use Drupal\commerce_payment_page_integrity\Commerce\ProbeCart;
+use Drupal\commerce_payment_page_integrity\Monitor\ProbeToken;
+use Drupal\commerce_payment_page_integrity\Page\SensitivePageResolver;
+use Drupal\commerce_payment_page_integrity\Report\ViolationRecorder;
+use Drupal\Core\Cache\Cache;
+use Drupal\user\UserInterface;
+
+/**
+ * Implements hook_schema().
+ *
+ * @phpstan-return array<string, array<string, mixed>>
+ */
+function commerce_payment_page_integrity_schema(): array {
+  $schema['cppi_script'] = [
+    'description' => 'The payment page script inventory (PCI DSS 6.4.3).',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'script_key' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+        'description' => 'SHA-256 of type and identifier.',
+      ],
+      'type' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE],
+      'identifier' => [
+        'type' => 'varchar',
+        'length' => 2048,
+        'not null' => TRUE,
+        'description' => 'Path, URL or inline content hash.',
+      ],
+      'status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'pending'],
+      // Hashes are base64: they compare case-sensitively on every database,
+      // including MySQL's default case-insensitive collations.
+      'current_hash' => ['type' => 'varchar_ascii', 'length' => 128, 'binary' => TRUE, 'not null' => FALSE],
+      'authorized_hash' => ['type' => 'varchar_ascii', 'length' => 128, 'binary' => TRUE, 'not null' => FALSE],
+      'sri_hash' => ['type' => 'varchar_ascii', 'length' => 128, 'binary' => TRUE, 'not null' => FALSE],
+      'monitoring' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'hash'],
+      'justification' => ['type' => 'text', 'not null' => FALSE],
+      'authorized_by' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'authorized_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'first_seen' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'last_seen' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'discovered_via' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+      'libraries' => ['type' => 'text', 'not null' => FALSE, 'description' => 'JSON list of declaring libraries.'],
+      'excerpt' => ['type' => 'text', 'not null' => FALSE, 'description' => 'Redacted excerpt of an inline script.'],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => ['script_key' => ['script_key']],
+    'indexes' => [
+      'status' => ['status'],
+      'last_seen' => ['last_seen'],
+    ],
+  ];
+  $schema['cppi_script_page'] = [
+    'description' => 'Which payment pages each inventoried script was seen on.',
+    'fields' => [
+      'script_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'page_id' => ['type' => 'varchar_ascii', 'length' => 128, 'not null' => TRUE],
+      'first_seen' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'last_seen' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['script_id', 'page_id'],
+    'indexes' => ['page_id' => ['page_id']],
+  ];
+  $schema['cppi_event'] = [
+    'description' => 'Append-only change history of the payment page monitor.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'type' => ['type' => 'varchar_ascii', 'length' => 32, 'not null' => TRUE],
+      'script_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+      'page_id' => ['type' => 'varchar_ascii', 'length' => 128, 'not null' => FALSE],
+      'alert_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+      'uid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'message' => ['type' => 'varchar', 'length' => 1024, 'not null' => TRUE, 'default' => ''],
+      'message_template' => [
+        'type' => 'text',
+        'not null' => FALSE,
+        'description' => 'JSON untranslated message and arguments, for display in any language.',
+      ],
+      'data' => ['type' => 'text', 'not null' => FALSE, 'description' => 'JSON details.'],
+      'prev' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+        'default' => '',
+        'description' => 'The chain value of the previous row.',
+      ],
+      'chain' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+        'default' => '',
+        'description' => 'HMAC over this row and the previous chain value.',
+      ],
+    ],
+    'primary key' => ['id'],
+    'indexes' => [
+      'created' => ['created'],
+      'type' => ['type'],
+      'script_id' => ['script_id'],
+      'alert_id' => ['alert_id'],
+    ],
+  ];
+  $schema['cppi_alert'] = [
+    'description' => 'Alerts raised by payment page change and tamper detection (PCI DSS 11.6.1).',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'updated' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'type' => ['type' => 'varchar_ascii', 'length' => 32, 'not null' => TRUE],
+      'dedupe_key' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'severity' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE],
+      'status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => 'open'],
+      'summary' => ['type' => 'varchar', 'length' => 1024, 'not null' => TRUE, 'default' => ''],
+      'summary_template' => [
+        'type' => 'text',
+        'not null' => FALSE,
+        'description' => 'JSON untranslated summary and arguments, for display in any language.',
+      ],
+      'details' => ['type' => 'text', 'not null' => FALSE, 'description' => 'JSON details.'],
+      'page_id' => ['type' => 'varchar_ascii', 'length' => 128, 'not null' => FALSE],
+      'script_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => FALSE],
+      'occurrences' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 1],
+      'notified' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 0],
+      'responded_by' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'responded_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'response_note' => ['type' => 'text', 'not null' => FALSE],
+      'response_note_template' => [
+        'type' => 'text',
+        'not null' => FALSE,
+        'description' => 'JSON untranslated system note and arguments, for display in any language.',
+      ],
+      'cleared_at' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'When the condition last cleared on its own; the alert stays open for a person.',
+      ],
+      'cleared_note' => ['type' => 'varchar', 'length' => 1024, 'not null' => TRUE, 'default' => ''],
+      'cleared_note_template' => ['type' => 'text', 'not null' => FALSE],
+    ],
+    'primary key' => ['id'],
+    'indexes' => [
+      'dedupe' => ['dedupe_key', 'status'],
+      'status_updated' => ['status', 'updated'],
+      'notified' => ['notified'],
+    ],
+  ];
+  $schema['cppi_violation'] = [
+    'description' => 'Aggregated Content-Security-Policy violation reports from payment pages.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'report_key' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'page_id' => ['type' => 'varchar_ascii', 'length' => 128, 'not null' => TRUE],
+      'directive' => ['type' => 'varchar_ascii', 'length' => 64, 'not null' => TRUE],
+      'blocked' => ['type' => 'varchar', 'length' => 512, 'not null' => TRUE, 'default' => ''],
+      'source_file' => ['type' => 'varchar', 'length' => 512, 'not null' => TRUE, 'default' => ''],
+      'line' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'column_number' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'disposition' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE],
+      'sample' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+      'document_path' => ['type' => 'varchar', 'length' => 512, 'not null' => TRUE, 'default' => ''],
+      'noise' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 0],
+      'first_seen' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'last_seen' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'occurrences' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 1],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => ['report_key' => ['report_key']],
+    'indexes' => [
+      'last_seen' => ['last_seen'],
+      'page_noise' => ['page_id', 'noise'],
+    ],
+  ];
+  $schema['cppi_page'] = [
+    'description' => 'Header baseline and last check result of each payment page.',
+    'fields' => [
+      'page_id' => ['type' => 'varchar_ascii', 'length' => 128, 'not null' => TRUE],
+      'label' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+      'baseline_headers' => ['type' => 'text', 'not null' => FALSE, 'description' => 'JSON normalized headers.'],
+      'baseline_by' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'baseline_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'last_check_at' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'last_check_status' => ['type' => 'varchar_ascii', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+      'last_check_http' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'last_check_message' => ['type' => 'varchar', 'length' => 1024, 'not null' => TRUE, 'default' => ''],
+      'last_check_template' => [
+        'type' => 'text',
+        'not null' => FALSE,
+        'description' => 'JSON untranslated message parts, for display in any language.',
+      ],
+      'last_headers' => ['type' => 'text', 'not null' => FALSE, 'description' => 'JSON normalized headers.'],
+      'last_scripts' => ['type' => 'text', 'not null' => FALSE, 'description' => 'JSON inventory key to hash.'],
+    ],
+    'primary key' => ['page_id'],
+  ];
+  return $schema;
+}
+
+/**
+ * Implements hook_install().
+ */
+function commerce_payment_page_integrity_install(bool $is_syncing): void {
+  // The overdue alert counts from here until the first check succeeds.
+  \Drupal::state()->set(IntegrityCheck::STATE_INSTALLED, \Drupal::time()->getRequestTime());
+}
+
+/**
+ * Implements hook_uninstall().
+ */
+function commerce_payment_page_integrity_uninstall(bool $is_syncing): void {
+  // The probe account and anything it left behind were created by this
+  // module; an account the merchant chose is theirs and stays.
+  $state = \Drupal::state();
+  $created = (int) $state->get(ProbeAccount::STATE_CREATED, 0);
+  if ($created > 0) {
+    $account = \Drupal::entityTypeManager()->getStorage('user')->load($created);
+    if ($account instanceof UserInterface) {
+      $resolver = \Drupal::service(SensitivePageResolver::class);
+      assert($resolver instanceof SensitivePageResolver);
+      foreach ($resolver->providers() as $provider) {
+        $provider->cleanupProbe($account, TRUE);
+      }
+      $account->delete();
+    }
+  }
+  $state->deleteMultiple([
+    ProbeAccount::STATE_UID,
+    ProbeAccount::STATE_CREATED,
+    ProbeCart::STATE_VARIATION,
+    IntegrityCheck::STATE_LAST,
+    IntegrityCheck::STATE_LAST_SUCCESS,
+    IntegrityCheck::STATE_INSTALLED,
+    EventLog::HORIZON_STATE,
+    PaymentPageIntegrityHooks::VERIFIED_STATE,
+    ScriptInventory::REVIEWED_STATE,
+  ]);
+  \Drupal::keyValueExpirable(ProbeToken::COLLECTION)->deleteAll();
+  // Site-wide flood entries; those keyed on a sender expire within the hour.
+  $flood = \Drupal::flood();
+  $flood->clear('commerce_payment_page_integrity.alert_mail', 'site');
+  $flood->clear('commerce_payment_page_integrity.report_global', 'all');
+  $flood->clear('commerce_payment_page_integrity.report_kind_site', 'site');
+  $flood->clear('commerce_payment_page_integrity.report_kind_reserved', 'site');
+  Cache::invalidateTags([
+    ScriptInventory::CACHE_TAG,
+    AlertManager::CACHE_TAG,
+    EventLog::CACHE_TAG,
+    PageRepository::CACHE_TAG,
+    ViolationRecorder::CACHE_TAG,
+    'commerce_payment_page_integrity:file_hashes',
+  ]);
+}
