@@ -14,6 +14,7 @@ use Drupal\Component\Serialization\Json;
 use Drupal\Core\DependencyInjection\AutowireTrait;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Render\Element\Tableselect;
 
 /**
  * Authorizes or rejects several local files of the inventory at once.
@@ -124,14 +125,31 @@ class ScriptBulkForm extends FormBase {
       '#empty' => $table['#empty'] ?? '',
       '#js_select' => (bool) $shown,
       '#attributes' => ['class' => ['cppi-table']],
+      // Tableselect only creates a row's checkbox when the row has no child
+      // yet, so rows are disabled after it has built them.
+      '#process' => [[Tableselect::class, 'processTableselect'], [self::class, 'disableRows']],
+      '#selectable' => array_keys($shown),
     ]);
-    foreach (array_keys($options) as $id) {
-      if (!isset($shown[$id])) {
-        // Tableselect adds its checkboxes with "+=", so this survives.
-        $form['list']['region']['table'][$id]['#disabled'] = TRUE;
+    return $form;
+  }
+
+  /**
+   * Disables the checkboxes of rows that cannot be decided from the list.
+   *
+   * @param array<string, mixed> $element
+   *   The tableselect element, after Tableselect::processTableselect().
+   *
+   * @return array<string, mixed>
+   *   The element.
+   */
+  public static function disableRows(array $element): array {
+    $selectable = array_map('strval', (array) ($element['#selectable'] ?? []));
+    foreach (array_keys((array) ($element['#options'] ?? [])) as $id) {
+      if (isset($element[$id]) && !in_array((string) $id, $selectable, TRUE)) {
+        $element[$id]['#disabled'] = TRUE;
       }
     }
-    return $form;
+    return $element;
   }
 
   /**
