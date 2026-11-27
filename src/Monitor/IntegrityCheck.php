@@ -20,6 +20,7 @@ use Drupal\commerce_payment_page_integrity\Inventory\ScriptType;
 use Drupal\commerce_payment_page_integrity\Page\SensitivePage;
 use Drupal\commerce_payment_page_integrity\Page\SensitivePageResolver;
 use Drupal\commerce_payment_page_integrity\Policy\PaymentPagePolicy;
+use Drupal\commerce_payment_page_integrity\Policy\ReportEndpoint;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\File\FileUrlGeneratorInterface;
@@ -492,7 +493,7 @@ class IntegrityCheck {
       // compared with the policy the inventory builds rather than with the
       // baseline, which would otherwise change at every authorization.
       $variant_snapshot = HeaderSnapshot::normalize($response->headers, $monitored);
-      if ($this->policy->isActive() && !$this->ownPolicyMatches($variant_snapshot, $page, $url)) {
+      if ($this->policy->isActive() && !$this->ownPolicyMatches($variant_snapshot, $page, $url, $base)) {
         $findings++;
         $notes[] = new TranslatableMarkup('The script directives of the payment page policy as received differ from the ones the inventory builds.');
         $this->alertManager->raise('policy_altered', $page->id, AlertSeverity::Critical,
@@ -504,7 +505,7 @@ class IntegrityCheck {
       // above and below; leaving them out of the baseline keeps a change of
       // mode from reading as a header change. A line that differs stays in.
       if ($this->policy->isActive()) {
-        $variant_snapshot = $this->withoutOwnHeaders($variant_snapshot, $page, $url);
+        $variant_snapshot = $this->withoutOwnHeaders($variant_snapshot, $page, $url, $base);
       }
       if ($state === NULL || $state['baseline_headers'] === NULL) {
         $this->pages->setBaseline($page->id, $page->label, $variant_snapshot, NULL);
@@ -713,14 +714,14 @@ class IntegrityCheck {
    *   The page.
    * @param string $url
    *   The URL that was requested.
+   * @param string $base
+   *   The storefront base URL.
    *
    * @return bool
    *   Whether every policy of this module carried the expected directives.
    */
-  protected function ownPolicyMatches(array &$snapshot, SensitivePage $page, string $url): bool {
-    $request = Request::create($url);
-    $request->attributes->set(ProbeAuthenticationProvider::ATTRIBUTE, TRUE);
-    $built = $this->policy->build($page, $request);
+  protected function ownPolicyMatches(array &$snapshot, SensitivePage $page, string $url, string $base): bool {
+    $built = $this->policy->build($page, $this->probeRequest($url, $base));
     $expected = [];
     foreach ([$built['primary'], $built['companion']] as $policy) {
       if ($policy !== NULL) {
@@ -756,34 +757,37 @@ class IntegrityCheck {
    *   The page.
    * @param string $url
    *   The URL requested.
+   * @param string $base
+   *   The storefront base URL.
    *
    * @return array<string, list<string>>
    *   The snapshot without them.
    */
-  protected function withoutOwnHeaders(array $snapshot, SensitivePage $page, string $url): array {
-    $request = Request::create($url);
-    $request->attributes->set(ProbeAuthenticationProvider::ATTRIBUTE, TRUE);
+  protected function withoutOwnHeaders(array $snapshot, SensitivePage $page, string $url, string $base): array {
+    $request = $this->probeRequest($url, $base);
     $built = $this->policy->build($page, $request);
+    // The report address is built from wherever the check runs (Drush, cron,
+    // a page), which need not be the storefront's address; the policy is
+    // recognized by the rest.
     foreach ([$built['primary'], $built['companion']] as $policy) {
       if ($policy === NULL) {
         continue;
       }
       $name = strtolower($policy->headerName());
-      $index = array_search(HeaderSnapshot::withoutScriptDirectives(HeaderSnapshot::maskNonces($policy->headerValue())), $snapshot[$name] ?? [], TRUE);
-      if ($index !== FALSE) {
-        unset($snapshot[$name][$index]);
-        $snapshot[$name] = array_values($snapshot[$name]);
+      $own = HeaderSnapshot::withoutReportDirectives(HeaderSnapshot::withoutScriptDirectives(HeaderSnapshot::maskNonces($policy->headerValue())));
+      foreach ($snapshot[$name] ?? [] as $i => $value) {
+        if (HeaderSnapshot::withoutReportDirectives($value) === $own && str_contains($value, '/payment-page-integrity/report/' . $page->id . '/')) {
+          unset($snapshot[$name][$i]);
+          break;
+        }
       }
     }
-    // The module appends its member to any Reporting-Endpoints already there.
-    $member = $this->policy->reportingEndpointsMember($page, $request);
-    foreach ($member !== NULL ? $snapshot['reporting-endpoints'] ?? [] : [] as $i => $value) {
-      if ($value === $member) {
-        unset($snapshot['reporting-endpoints'][$i]);
+    // The module adds its own member to any Reporting-Endpoints there.
+    if ($this->policy->reportingEndpointsMember($page, $request) !== NULL) {
+      foreach ($snapshot['reporting-endpoints'] ?? [] as $i => $value) {
+        $snapshot['reporting-endpoints'][$i] = trim((string) preg_replace('/(^|,)\s*' . preg_quote(ReportEndpoint::GROUP, '/') . '="[^"]*"\s*/', '$1', $value), " ,");
       }
-      elseif (str_ends_with($value, ', ' . $member)) {
-        $snapshot['reporting-endpoints'][$i] = substr($value, 0, -strlen(', ' . $member));
-      }
+      $snapshot['reporting-endpoints'] = array_values(array_filter($snapshot['reporting-endpoints'] ?? [], static fn (string $value): bool => $value !== ''));
     }
     $kept = [];
     foreach ($snapshot as $name => $values) {
@@ -792,6 +796,28 @@ class IntegrityCheck {
       }
     }
     return $kept;
+  }
+
+  /**
+   * Returns a request for a page as the check requested it.
+   *
+   * The storefront can live under a path; the request knows it as its base
+   * path, as when the page is served, so the policy built for it lists the
+   * same local sources.
+   *
+   * @param string $url
+   *   The URL requested.
+   * @param string $base
+   *   The storefront base URL.
+   */
+  protected function probeRequest(string $url, string $base): Request {
+    $base_path = rtrim((string) parse_url($base, PHP_URL_PATH), '/');
+    $request = Request::create($url, 'GET', [], [], [], [
+      'SCRIPT_NAME' => $base_path . '/index.php',
+      'SCRIPT_FILENAME' => DRUPAL_ROOT . '/index.php',
+    ]);
+    $request->attributes->set(ProbeAuthenticationProvider::ATTRIBUTE, TRUE);
+    return $request;
   }
 
   /**

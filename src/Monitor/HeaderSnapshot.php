@@ -152,4 +152,21 @@ final class HeaderSnapshot {
     return implode('; ', array_filter($parts, static fn (string $part): bool => $part !== ''));
   }
 
+  /**
+   * Removes the reporting directives of a policy.
+   *
+   * @param string $value
+   *   A Content-Security-Policy value.
+   */
+  public static function withoutReportDirectives(string $value): string {
+    $parts = [];
+    foreach (explode(';', $value) as $directive) {
+      $directive = trim($directive);
+      if (!in_array(strtolower((string) strtok($directive, " \t")), ['report-uri', 'report-to'], TRUE)) {
+        $parts[] = $directive;
+      }
+    }
+    return implode('; ', array_filter($parts, static fn (string $part): bool => $part !== ''));
+  }
+
 }

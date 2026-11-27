@@ -102,4 +102,18 @@ class HeaderSnapshotTest extends UnitTestCase {
     );
   }
 
+  /**
+   * The report address depends on where the check runs; the rest does not.
+   */
+  public function testReportDirectives(): void {
+    $this->assertSame(
+      "script-src 'nonce-x'; object-src 'none'",
+      HeaderSnapshot::withoutReportDirectives("script-src 'nonce-x'; report-uri https://shop.example.test/shop/payment-page-integrity/report/x/y; object-src 'none'; report-to commerce-payment-page-integrity"),
+    );
+    $this->assertSame(
+      HeaderSnapshot::withoutReportDirectives("object-src 'none'; report-uri http://default/payment-page-integrity/report/x/y"),
+      HeaderSnapshot::withoutReportDirectives("object-src 'none'; report-uri https://shop.example.test/shop/payment-page-integrity/report/x/y"),
+    );
+  }
+
 }
