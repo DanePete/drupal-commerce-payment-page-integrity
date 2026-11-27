@@ -93,6 +93,13 @@ class AdminFormsTest extends WebDriverTestBase {
     foreach ($values as $field => $value) {
       $page->fillField($field, $value);
     }
+    // What the browser holds is what it posts, so a value lost here is the
+    // browser's doing, not the form's.
+    foreach ($values as $field => $value) {
+      $held = $page->findField($field)?->getValue();
+      $this->assertIsString($held, "The browser has a field named $field.");
+      $this->assertSame(str_replace("\r\n", "\n", $value), str_replace("\r\n", "\n", $held), "The browser holds what was typed into $field.");
+    }
     $page->pressButton($button);
   }
 
