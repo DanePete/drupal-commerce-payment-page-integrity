@@ -126,9 +126,14 @@ class AdminFormsTest extends WebDriverTestBase {
 
   /**
    * Reads the saved settings afresh.
+   *
+   * The site saved them in another process. Resetting the config factory
+   * alone is not enough where APCu runs on the command line (as on
+   * drupal.org's CI): the fast cache reads its last write time once per
+   * process and goes on serving the copy from before the save.
    */
   protected function settings(): mixed {
-    $this->container->get('config.factory')->reset('commerce_payment_page_integrity.settings');
+    $this->refreshVariables();
     return $this->container->get('config.factory')->get('commerce_payment_page_integrity.settings');
   }
 
@@ -196,7 +201,10 @@ class AdminFormsTest extends WebDriverTestBase {
       'emails' => "security@example.test\noncall@example.test",
     ], 'Save configuration');
     $this->expectText('The configuration options have been saved.');
-    $this->assertSame('https://shop.example.test', $this->settings()->get('monitor.base_url'));
+    // The site's own record of the save, read straight from the database,
+    // tells a value the form dropped from one this process reads stale.
+    $saved = $this->container->get(EventLog::class)->load(['type' => 'settings_changed'], 1)[0]['data']['changes'] ?? [];
+    $this->assertSame('https://shop.example.test', $this->settings()->get('monitor.base_url'), 'The site recorded: ' . json_encode($saved['monitor.base_url'] ?? 'no change to monitor.base_url'));
     $this->assertSame(['entity.commerce_payment_method.add_form', 'commerce_cart.page'], $this->settings()->get('pages.routes'));
     $this->assertSame(['security@example.test', 'oncall@example.test'], $this->settings()->get('alerts.emails'));
 
@@ -281,7 +289,7 @@ class AdminFormsTest extends WebDriverTestBase {
     $this->openDetails('Change and tamper detection');
     $this->typeAndPress(['probe_account' => 'probe.person'], 'Save configuration');
     $this->expectText('The configuration options have been saved.');
-    $this->container->get('state')->resetCache();
+    $this->refreshVariables();
     $this->assertSame((int) $probe->id(), (int) $this->container->get(ProbeAccount::class)->load()?->id(), 'The account typed last is the one saved.');
 
     // Every change was recorded, with who made it.
