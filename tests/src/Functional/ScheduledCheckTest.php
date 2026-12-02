@@ -215,6 +215,34 @@ class ScheduledCheckTest extends BrowserTestBase {
   }
 
   /**
+   * Cron in a visitor's request never sends the check to the visitor's host.
+   *
+   * Automated cron runs the check at the end of whatever request comes along.
+   * Without a configured storefront address and without trusted host
+   * patterns, that request's Host header is the visitor's choice, and the
+   * check would hand its probe credential to that host and fetch whatever
+   * internal address it names.
+   */
+  public function testWebCronIgnoresTheHostHeader(): void {
+    $this->config('commerce_payment_page_integrity.settings')->set('monitor.base_url', '')->save();
+    $state = $this->container->get('state');
+    $state->delete('commerce_payment_page_integrity_test.requests');
+    $response = $this->getHttpClient()->request('GET', $this->buildUrl('cron/' . $state->get('system.cron_key')), [
+      'headers' => ['Host' => 'skimmer.example.test'],
+      'http_errors' => FALSE,
+      'allow_redirects' => FALSE,
+    ]);
+    $this->assertSame(204, $response->getStatusCode(), 'The site ran cron for the request.');
+    $state->resetCache();
+    $last = $state->get(IntegrityCheck::STATE_LAST);
+    $this->assertIsArray($last, 'Cron ran the check.');
+    $requested = (array) $state->get('commerce_payment_page_integrity_test.requests', []);
+    $this->assertSame([], preg_grep('#skimmer\.example\.test#', $requested), 'Nothing was requested from the host the visitor named.');
+    $this->assertSame('failed', $last['status']);
+    $this->assertStringContainsString('Set the storefront base URL', (string) $last['message']);
+  }
+
+  /**
    * The probe credential is worthless outside the check.
    */
   public function testProbeCredentialScope(): void {

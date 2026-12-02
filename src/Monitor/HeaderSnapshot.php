@@ -127,7 +127,9 @@ final class HeaderSnapshot {
     foreach (explode(';', $value) as $directive) {
       $tokens = preg_split('/\s+/', trim($directive)) ?: [];
       $name = strtolower((string) array_shift($tokens));
-      if (in_array($name, ['script-src', 'script-src-elem', 'script-src-attr'], TRUE)) {
+      // A browser obeys the first directive of a name and ignores repeats
+      // (CSP3 section 2.2.1), so a repeat must not stand in for it here.
+      if (in_array($name, ['script-src', 'script-src-elem', 'script-src-attr'], TRUE) && !isset($directives[$name])) {
         sort($tokens);
         $directives[$name] = $tokens;
       }

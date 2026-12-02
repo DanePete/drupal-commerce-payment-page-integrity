@@ -53,6 +53,11 @@ class ScriptExtractor {
   private const int EXCERPT_LENGTH = 300;
 
   /**
+   * How many srcdoc frames deep scripts are looked for.
+   */
+  private const int MAX_SRCDOC_DEPTH = 3;
+
+  /**
    * Extracts the executable scripts from a document.
    *
    * @param string $html
@@ -68,6 +73,23 @@ class ScriptExtractor {
    *   The scripts in document order, and the count of inline event handlers.
    */
   public function extract(string $html, string $document_url, string|array $site_base_url): ExtractionResult {
+    return $this->extractDocument($html, $document_url, $site_base_url, 0);
+  }
+
+  /**
+   * Extracts the executable scripts from a document or a srcdoc frame.
+   *
+   * @param string $html
+   *   The markup.
+   * @param string $document_url
+   *   The URL relative sources resolve against when no base element says
+   *   otherwise.
+   * @param string|list<string> $site_base_url
+   *   The site base URL, or it followed by other bases that serve its files.
+   * @param int $depth
+   *   How many srcdoc frames deep this document is.
+   */
+  protected function extractDocument(string $html, string $document_url, string|array $site_base_url, int $depth): ExtractionResult {
     $scripts = [];
     $handlers = 0;
     if (trim($html) === '') {
@@ -79,26 +101,21 @@ class ScriptExtractor {
     // list; a malformed page still yields the elements a browser would build.
     $document = $parser->loadHTML($html);
 
+    // The first base element with an href sets what every relative source
+    // resolves against, so one injected <base> would move all of Drupal's
+    // root-relative scripts to another host.
+    foreach ($document->getElementsByTagName('base') as $base) {
+      if ($base->hasAttribute('href')) {
+        $document_url = self::resolve($base->getAttribute('href'), $document_url) ?? $document_url;
+        break;
+      }
+    }
+
     foreach ($document->getElementsByTagName('script') as $element) {
-      if (!$this->isExecutable(strtolower(trim($element->getAttribute('type'))))) {
-        continue;
+      $script = $this->fromElement($element, $document_url, $site_base_url);
+      if ($script) {
+        $scripts[$script->key()] = $script;
       }
-      $src = trim($element->getAttribute('src'));
-      if ($src !== '') {
-        $script = $this->fromSource($src, $document_url, $site_base_url);
-        if ($script) {
-          $scripts[$script->key()] = $script;
-        }
-        continue;
-      }
-      $content = $element->textContent;
-      if (trim($content) === '') {
-        continue;
-      }
-      $hash = Integrity::hash($content);
-      $excerpt = Redactor::text((string) preg_replace('/\s+/', ' ', trim($content)), self::EXCERPT_LENGTH);
-      $script = new ObservedScript(ScriptType::Inline, $hash, $hash, $excerpt);
-      $scripts[$script->key()] = $script;
     }
 
     // Inline event handlers and javascript: URLs are script too. A nonce-based
@@ -111,7 +128,95 @@ class ScriptExtractor {
       $handlers = $nodes->length;
     }
 
+    // A srcdoc frame is a document of this origin that inherits this page's
+    // policy, and its scripts can reach the payment form in this one.
+    if ($depth < self::MAX_SRCDOC_DEPTH) {
+      foreach ($document->getElementsByTagName('iframe') as $frame) {
+        if ($frame->hasAttribute('srcdoc')) {
+          $nested = $this->extractDocument($frame->getAttribute('srcdoc'), $document_url, $site_base_url, $depth + 1);
+          foreach ($nested->scripts as $script) {
+            $scripts[$script->key()] ??= $script;
+          }
+          $handlers += $nested->inlineHandlers;
+        }
+      }
+    }
+
     return new ExtractionResult(array_values($scripts), $handlers);
+  }
+
+  /**
+   * Builds an observed script from a script element, if a browser runs it.
+   *
+   * @param \DOMElement $element
+   *   The script element.
+   * @param string $document_url
+   *   The URL relative sources resolve against.
+   * @param string|list<string> $site_base_url
+   *   The site base URL, or it followed by other bases that serve its files.
+   */
+  public function fromElement(\DOMElement $element, string $document_url, string|array $site_base_url): ?ObservedScript {
+    if (!$this->isExecutable(strtolower(trim($element->getAttribute('type'))))) {
+      return NULL;
+    }
+    // An SVG script loads its source from href (or the older xlink:href) and
+    // ignores src.
+    $src = self::inSvg($element)
+      ? (trim($element->getAttribute('href')) ?: trim($element->getAttribute('xlink:href')))
+      : trim($element->getAttribute('src'));
+    if ($src !== '') {
+      return $this->fromSource($src, $document_url, $site_base_url) ?? self::fromDataUrl($src);
+    }
+    $content = $element->textContent;
+    if (trim($content) === '') {
+      return NULL;
+    }
+    $hash = Integrity::hash($content);
+    $excerpt = Redactor::text((string) preg_replace('/\s+/', ' ', trim($content)), self::EXCERPT_LENGTH);
+    return new ObservedScript(ScriptType::Inline, $hash, $hash, $excerpt);
+  }
+
+  /**
+   * Whether a script element is inside SVG content.
+   *
+   * @param \DOMElement $element
+   *   The script element.
+   */
+  protected static function inSvg(\DOMElement $element): bool {
+    for ($node = $element->parentNode; $node instanceof \DOMElement; $node = $node->parentNode) {
+      $name = strtolower($node->localName ?? $node->nodeName);
+      if ($name === 'foreignobject') {
+        return FALSE;
+      }
+      if ($name === 'svg') {
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Builds an observed script from a data: URL source.
+   *
+   * The script's whole code is in its address, so it is inventoried like an
+   * inline script: by the hash of the code, with a redacted excerpt.
+   *
+   * @param string $src
+   *   The src attribute.
+   */
+  protected static function fromDataUrl(string $src): ?ObservedScript {
+    $src = str_replace(["\t", "\n", "\r"], '', trim($src, "\x00..\x20"));
+    if (!preg_match('/^data:([^,]*),(.*)$/is', $src, $matches)) {
+      return NULL;
+    }
+    $content = rawurldecode($matches[2]);
+    if (str_ends_with(strtolower(trim($matches[1])), ';base64')) {
+      $decoded = base64_decode((string) preg_replace('/[\t\n\f\r ]+/', '', $content), TRUE);
+      $content = $decoded === FALSE ? $content : $decoded;
+    }
+    $hash = Integrity::hash($content);
+    $excerpt = Redactor::text('src=data: ' . preg_replace('/\s+/', ' ', trim($content)), self::EXCERPT_LENGTH);
+    return new ObservedScript(ScriptType::Inline, $hash, $hash, $excerpt);
   }
 
   /**
@@ -168,10 +273,20 @@ class ScriptExtractor {
    *   The absolute http(s) URL, or NULL for anything else.
    */
   public static function resolve(string $reference, string $base): ?string {
-    $reference = trim($reference);
-    if ($reference === '' || preg_match('/[\x00-\x1F\x7F]/', $reference)) {
+    // As a browser's URL parser does: leading and trailing control
+    // characters and spaces go, tabs and new lines go wherever they are, and
+    // any other control character is percent-encoded. Refusing such a URL
+    // instead would let a script hide by splitting its address.
+    $reference = str_replace(["\t", "\n", "\r"], '', trim($reference, "\x00..\x20"));
+    if ($reference === '') {
       return NULL;
     }
+    $reference = (string) preg_replace_callback('/[\x00-\x1F\x7F]/', static fn (array $match): string => rawurlencode($match[0]), $reference);
+    // In an http(s) URL a backslash before the query is a slash, so
+    // "/\host/x.js" is another host's script. URLs of other schemes are
+    // refused below anyway.
+    $query_at = strcspn($reference, '?#');
+    $reference = str_replace('\\', '/', substr($reference, 0, $query_at)) . substr($reference, $query_at);
     $base_parts = parse_url($base);
     if (!$base_parts || empty($base_parts['scheme']) || empty($base_parts['host'])) {
       return NULL;

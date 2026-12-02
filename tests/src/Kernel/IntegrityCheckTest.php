@@ -90,6 +90,11 @@ class IntegrityCheckTest extends IntegrityKernelTestBase {
   protected int $paymentMethodFormStatus = 200;
 
   /**
+   * A Content-Security-Policy the review step answers with, if any.
+   */
+  protected ?string $reviewPolicy = NULL;
+
+  /**
    * {@inheritdoc}
    */
   public function register(ContainerBuilder $container): void {
@@ -161,7 +166,7 @@ class IntegrityCheckTest extends IntegrityKernelTestBase {
     elseif (str_starts_with($url, self::BASE . 'checkout/') || str_contains($url, '/payment-methods/add')) {
       [$status, $headers, $body] = [
         200,
-        $this->pageHeaders,
+        $this->pageHeaders + ($this->reviewPolicy !== NULL && str_ends_with($url, '/review') ? ['Content-Security-Policy' => $this->reviewPolicy] : []),
         '<!DOCTYPE html><html><head>' . $this->pageScripts . '</head><body><form><div class="checkout-pane checkout-pane-payment-information"></div></form></body></html>',
       ];
     }
@@ -302,6 +307,58 @@ class IntegrityCheckTest extends IntegrityKernelTestBase {
     $this->assertSame(['checkout.default.order_information', 'route.entity.commerce_payment_method.add_form'], $current_pages, 'Only the page whose own policy arrived has its condition cleared.');
     // Cleared is not resolved: the alert waits for a person.
     $this->assertCount(3, array_filter($alerts, static fn (array $alert): bool => $alert['status'] === 'open'));
+  }
+
+  /**
+   * A loose script-src put in front of the module's own is an altered policy.
+   *
+   * Browsers obey the first of two directives with the same name, so a proxy
+   * or CDN rule that prepends "script-src * 'unsafe-inline'" disarms the
+   * policy while the module's own directive still follows, untouched.
+   */
+  public function testPrependedScriptDirectiveIsAltered(): void {
+    $this->config('commerce_payment_page_integrity.settings')->set('mode', 'enforce')->save();
+    $own = "script-src 'nonce-AAAAAAAAAAAAAAAAAAAAAA' 'strict-dynamic' 'report-sample'; object-src 'none'; base-uri 'self'; report-uri https://shop.example.test/payment-page-integrity/report/checkout.default.review/sig";
+    $this->reviewPolicy = "script-src * 'unsafe-inline'; " . $own;
+    $this->container()->get(IntegrityCheck::class)->run('cron');
+    $altered = $this->container()->get(AlertManager::class)->list([
+      'type' => 'policy_altered',
+      'page_id' => 'checkout.default.review',
+    ], NULL);
+    $this->assertCount(1, $altered, 'The policy browsers obey on the review step allows any script.');
+    $this->assertSame('critical', $altered[0]['severity']);
+  }
+
+  /**
+   * Scripts left out of the inventory are never reported as all authorized.
+   *
+   * Past the limit of unreviewed inline scripts (or external URLs with query
+   * strings) a page's new ones are not stored. A skimmer that arrives then
+   * must still make the check report findings, not "ok".
+   */
+  public function testScriptsOverTheLimitAreFindings(): void {
+    $this->config('commerce_payment_page_integrity.settings')->set('inventory.max_pending_inline', 1)->save();
+    $check = $this->container()->get(IntegrityCheck::class);
+    $check->run('cron');
+    // The site reviews its file and its SDK; its inline script, which embeds
+    // a value that changes per view, stays unreviewed.
+    $inventory = $this->container()->get(ScriptInventory::class);
+    $reviewer = $this->createUser();
+    foreach ($inventory->list([], NULL) as $record) {
+      if ($record->type->value !== 'inline') {
+        $inventory->authorize($record->id, 'Part of the made-up checkout.', $reviewer);
+      }
+    }
+    $this->acceptBaselines($reviewer);
+
+    $this->pageScripts = '<script src="/core/misc/drupal.js?v=11"></script><script src="https://js.example.test/v3/"></script><script>init(2)</script><script>steal()</script>';
+    $summary = $check->run('cron');
+    $this->assertSame('findings', $summary['status'], $summary['message']);
+    $this->assertSame(3, $this->openAlerts()['unauthorized_present'] ?? 0, 'No page is reported as wholly authorized.');
+    $state = $this->container()->get(PageRepository::class)->load('checkout.default.review');
+    $this->assertNotNull($state);
+    $this->assertSame('changed', $state['last_check_status']);
+    $this->assertStringContainsString('not added to the inventory', (string) $state['last_check_message']);
   }
 
   /**

@@ -100,6 +100,12 @@ class HeaderSnapshotTest extends UnitTestCase {
       HeaderSnapshot::withoutScriptDirectives("script-src 'nonce-x'; object-src *"),
       'Every other directive still counts.',
     );
+    // A browser obeys the first of two directives with the same name and
+    // ignores the rest, so the first is the one compared: a loose script-src
+    // put in front of the module's own must not pass as the module's.
+    $this->assertSame([
+      'script-src' => ["'unsafe-inline'", 'https:'],
+    ], HeaderSnapshot::scriptDirectives("Script-Src https: 'unsafe-inline'; script-src 'nonce-x' 'strict-dynamic'; object-src 'none'"));
   }
 
   /**

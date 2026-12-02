@@ -184,7 +184,9 @@ integrity » Settings** (`/admin/commerce/config/payment/page-integrity/settings
    customers use (for example `https://shop.example.test`). The check
    requests the pages there, through any proxy or CDN in front of the site.
    It is required when cron runs from the command line, unless Drush is
-   given the address with `--uri`.
+   given the address with `--uri`, and when cron runs in visitors' requests
+   (automated cron) on a site without `trusted_host_patterns`: a visitor
+   chooses that request's address, so the check does not use it.
 4. **The check's carts.** The check needs a purchasable product for each
    checkout flow; it uses the first one that resolves to the flow unless you
    choose one under *Checkout payment pages*. It signs in as an account it
@@ -827,7 +829,8 @@ per-script authorization and integrity possible.
   scripts, or turn off local Subresource Integrity, since browsers would
   refuse the rewritten files.
 - **The check fails with "base URL is not configured".** Set the storefront
-  base URL, or run Drush with `--uri`.
+  base URL, or run Drush with `--uri`. Cron that runs in visitors' requests
+  needs the base URL too unless `trusted_host_patterns` is set.
 - **The check gets HTTP 403 or a redirect.** The probe account cannot open
   the page: give it the role your customers have (for the form that adds a
   payment method, a role with *Manage own payment methods*), choose a product

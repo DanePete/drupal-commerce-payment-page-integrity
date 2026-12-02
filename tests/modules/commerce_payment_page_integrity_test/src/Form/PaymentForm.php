@@ -53,7 +53,11 @@ class PaymentForm extends FormBase {
   }
 
   /**
-   * Answers the AJAX rebuild with an unauthorized library attached.
+   * Answers the AJAX rebuild with unauthorized scripts.
+   *
+   * One comes as an attached library; the other is written into the markup
+   * the response inserts, which Drupal's AJAX code (through jQuery) turns
+   * into a script element of its own, so 'strict-dynamic' trusts it.
    *
    * @param array<string, mixed> $form
    *   The form.
@@ -62,7 +66,7 @@ class PaymentForm extends FormBase {
    */
   public function refresh(array &$form, FormStateInterface $form_state): AjaxResponse {
     $response = new AjaxResponse();
-    $response->addCommand(new HtmlCommand('#cppi-test-result', 'refreshed'));
+    $response->addCommand(new HtmlCommand('#cppi-test-result', 'refreshed<script src="data:text/javascript,window.cppiAjaxMarkupRan%20%3D%20true%3B"></script>'));
     $response->addAttachments(['library' => ['commerce_payment_page_integrity_test/ajax_unauthorized']]);
     return $response;
   }

@@ -25,6 +25,7 @@ use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\File\FileUrlGeneratorInterface;
 use Drupal\Core\Lock\LockBackendInterface;
+use Drupal\Core\Site\Settings;
 use Drupal\Core\State\StateInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Core\Url;
@@ -233,10 +234,12 @@ class IntegrityCheck {
    */
   public function start(string $trigger): array {
     $now = $this->time->getCurrentTime();
+    $trust_request = $this->trustsRequestAddress($trigger);
     $run = [
       'trigger' => $trigger,
       'started' => $now,
-      'base_url' => $this->baseUrl(),
+      'base_url' => $this->baseUrl($trust_request),
+      'trust_request' => $trust_request,
       'uid' => NULL,
       'parameters' => [],
       'prepared' => [],
@@ -247,7 +250,9 @@ class IntegrityCheck {
       'error' => NULL,
     ];
     if ($run['base_url'] === NULL) {
-      $run['error'] = new TranslatableMarkup('The storefront base URL is not configured, and the check is not running in a web request it could take it from. Set it in the settings, or give Drush the address with --uri.');
+      $run['error'] = $trust_request
+        ? new TranslatableMarkup('The storefront base URL is not configured, and the check is not running in a web request it could take it from. Set it in the settings, or give Drush the address with --uri.')
+        : new TranslatableMarkup("The storefront base URL is not configured, and cron ran in a visitor's request, whose address is the visitor's to choose while the site has no trusted host patterns. Set the storefront base URL in the settings.");
       return $run;
     }
     $pages = $this->pageResolver->all();
@@ -416,11 +421,18 @@ class IntegrityCheck {
 
   /**
    * Returns the storefront base URL the check requests, with trailing slash.
+   *
+   * @param bool $trust_request
+   *   Whether the address of the current request may stand in for a base URL
+   *   that is not configured (see trustsRequestAddress()).
    */
-  public function baseUrl(): ?string {
+  public function baseUrl(bool $trust_request = TRUE): ?string {
     $configured = trim((string) $this->configFactory->get('commerce_payment_page_integrity.settings')->get('monitor.base_url'));
     if ($configured !== '') {
       return rtrim($configured, '/') . '/';
+    }
+    if (!$trust_request) {
+      return NULL;
     }
     $request = $this->requestStack->getMainRequest();
     // From the command line the request is Drush's: built from --uri, or for
@@ -429,6 +441,23 @@ class IntegrityCheck {
       return $request->getSchemeAndHttpHost() . $request->getBasePath() . '/';
     }
     return NULL;
+  }
+
+  /**
+   * Whether the current request's address is the site's own.
+   *
+   * From Drush it is what the operator gave with --uri, and a run started
+   * from the admin pages is an administrator's own request. Cron in a web
+   * request is usually automated cron, at the end of any visitor's request:
+   * its Host header is the visitor's choice unless trusted host patterns are
+   * configured, and the check would send its probe credential, and requests
+   * for any address, wherever that header pointed.
+   *
+   * @param string $trigger
+   *   What started the run.
+   */
+  protected function trustsRequestAddress(string $trigger): bool {
+    return PHP_SAPI === 'cli' || $trigger !== 'cron' || !empty(Settings::get('trusted_host_patterns'));
   }
 
   /**
@@ -539,7 +568,7 @@ class IntegrityCheck {
         $this->alertManager->resolveOpen('policy_missing', $page->id, new TranslatableMarkup('The policy was present on a later check.'));
       }
 
-      $extraction = $this->extractor->extract($response->body, $response->url, $this->localBases($base));
+      $extraction = $this->extractor->extract($response->body, $response->url, $this->localBases($base, (bool) ($run['trust_request'] ?? TRUE)));
       $existing = $this->inventory->loadMultipleByKeys(array_map(static fn (ObservedScript $script): string => $script->key(), $extraction->scripts));
       foreach ($extraction->scripts as $script) {
         if (isset($observed[$script->key()])) {
@@ -577,19 +606,31 @@ class IntegrityCheck {
     if ($recorded['changed']) {
       $notes[] = new TranslatableMarkup('Changed scripts: @count.', ['@count' => count($recorded['changed'])]);
     }
-    if ($recorded['unauthorized'] && $this->state->get(ScriptInventory::REVIEWED_STATE)) {
+    // Scripts past the limit of unreviewed ones are not stored, but they are
+    // on the page and nobody authorized them: one of them may be a skimmer.
+    $unrecorded = count($recorded['unrecorded']);
+    if ($unrecorded) {
+      $findings += $unrecorded;
+      $notes[] = new TranslatableMarkup('Scripts not added to the inventory because too many on the page await review: @count.', [
+        '@count' => $unrecorded,
+      ]);
+    }
+    $reviewed = (bool) $this->state->get(ScriptInventory::REVIEWED_STATE);
+    if ($reviewed && $recorded['unauthorized']) {
       $findings += count($recorded['unauthorized']);
       $notes[] = new TranslatableMarkup('Scripts on the page that are not authorized: @count.', [
         '@count' => count($recorded['unauthorized']),
       ]);
+    }
+    if ($reviewed && ($recorded['unauthorized'] || $unrecorded)) {
       $this->alertManager->raise('unauthorized_present', $page->id, AlertSeverity::Warning,
         new TranslatableMarkup('Scripts on @page that are not authorized: @count.', [
           '@page' => $page->label,
-          '@count' => count($recorded['unauthorized']),
+          '@count' => count($recorded['unauthorized']) + $unrecorded,
         ]),
         ['script_ids' => $recorded['unauthorized']], $page->id);
     }
-    else {
+    elseif (!$recorded['unauthorized'] && !$unrecorded) {
       $this->alertManager->resolveOpen('unauthorized_present', $page->id, new TranslatableMarkup('Every script on the page was authorized at a later check.'));
     }
 
@@ -673,18 +714,24 @@ class IntegrityCheck {
    *
    * @param string $base
    *   The storefront base URL.
+   * @param bool $trust_request
+   *   Whether the current request's address can be trusted; the file URL
+   *   generator builds on it when no CDN rewrites file URLs.
    *
    * @return list<string>
    *   Bases, the site's own first.
    */
-  protected function localBases(string $base): array {
+  protected function localBases(string $base, bool $trust_request = TRUE): array {
     $bases = [$base];
     $probe = 'core/misc/drupal.js';
-    try {
-      $generated = $this->fileUrlGenerator->generateAbsoluteString($probe);
-    }
-    catch (\Throwable) {
-      return $bases;
+    $generated = '';
+    if ($trust_request) {
+      try {
+        $generated = $this->fileUrlGenerator->generateAbsoluteString($probe);
+      }
+      catch (\Throwable) {
+        // The configured file hosts below still apply.
+      }
     }
     if (str_ends_with($generated, $probe)) {
       $file_base = substr($generated, 0, -strlen($probe));

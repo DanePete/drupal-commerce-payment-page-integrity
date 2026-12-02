@@ -21,6 +21,7 @@ use Drupal\Core\PathProcessor\InboundPathProcessorInterface;
 use Drupal\Core\Render\HtmlResponse;
 use Drupal\Core\Routing\RouteMatch;
 use Drupal\Core\Routing\RouteObjectInterface;
+use Masterminds\HTML5;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpFoundation\ParameterBag;
 use Symfony\Component\HttpFoundation\Request;
@@ -41,8 +42,9 @@ use Symfony\Component\Routing\Route;
  *   twice, and that cache ignores max-age.
  * - On the response, the policy headers are added (unless the csp module has
  *   already merged the primary policy into its own), and in enforce mode
- *   unauthorized libraries are withheld from AJAX responses, which browsers
- *   would otherwise trust under 'strict-dynamic'. That covers AJAX a payment
+ *   unauthorized libraries, and unauthorized scripts written into their
+ *   markup, are withheld from AJAX responses, which browsers would otherwise
+ *   trust under 'strict-dynamic'. That covers AJAX a payment
  *   page sends to other routes too (a view, a dialog), recognized by the
  *   page that sent the request.
  * - BigPipe is kept off payment pages by PaymentPagePlaceholderStrategy, so
@@ -83,6 +85,8 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
    *   request came from.
    * @param \Drupal\Core\PathProcessor\InboundPathProcessorInterface $pathProcessor
    *   The inbound path processor, for aliases and language prefixes.
+   * @param \Drupal\commerce_payment_page_integrity\Inventory\ScriptExtractor $extractor
+   *   The script extractor, for scripts written into AJAX markup.
    */
   public function __construct(
     protected SensitivePageResolver $resolver,
@@ -94,6 +98,7 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
     protected KillSwitch $pageCacheKillSwitch,
     protected RequestMatcherInterface $router,
     protected InboundPathProcessorInterface $pathProcessor,
+    protected ScriptExtractor $extractor,
   ) {}
 
   /**
@@ -159,6 +164,7 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
     if ($response instanceof AjaxResponse) {
       if ($this->policy->isActive() && !$this->policy->isReportOnly()) {
         $this->withholdUnauthorizedLibraries($response, $request);
+        $this->withholdUnauthorizedMarkupScripts($response, $request);
       }
       if (!ProbeAuthenticationProvider::isProbeRequest($request) && $this->recorder->claim($page, 'ajax')) {
         // The add_js commands only exist once AjaxResponseSubscriber has run,
@@ -191,6 +197,11 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
               $urls[] = $script['src'];
             }
           }
+        }
+      }
+      foreach ($this->markupScripts($response, $request) as [, , $script]) {
+        if ($script->url !== NULL) {
+          $urls[] = $script->url;
         }
       }
       if ($urls) {
@@ -306,6 +317,73 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
       $attachments['library'] = $keep;
       $response->setAttachments($attachments);
     }
+  }
+
+  /**
+   * Removes unauthorized scripts written into the markup of AJAX commands.
+   *
+   * Drupal's AJAX code inserts the markup of a command through jQuery, which
+   * turns each script element in it into one of its own; a browser trusts
+   * those under 'strict-dynamic', so the server leaves out what is not
+   * authorized, as it does for libraries. Markup without an unauthorized
+   * script is sent exactly as it was.
+   *
+   * @param \Drupal\Core\Ajax\AjaxResponse $response
+   *   The response.
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   The request.
+   */
+  protected function withholdUnauthorizedMarkupScripts(AjaxResponse $response, Request $request): void {
+    $changed = [];
+    foreach ($this->markupScripts($response, $request) as [$index, $element, $script, $markup]) {
+      if ($this->authorizer->decide($script)['allowed']) {
+        continue;
+      }
+      $element->parentNode?->removeChild($element);
+      $this->collector->addRefused($script);
+      $changed[$index] = $markup;
+    }
+    if (!$changed) {
+      return;
+    }
+    $commands = &$response->getCommands();
+    foreach ($changed as $index => $markup) {
+      $commands[$index]['data'] = (new HTML5(['disable_html_ns' => TRUE]))->saveHTML($markup);
+    }
+  }
+
+  /**
+   * Finds the script elements in the markup of AJAX commands.
+   *
+   * @param \Drupal\Core\Ajax\AjaxResponse $response
+   *   The response.
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   The request.
+   *
+   * @return list<array{0: int, 1: \DOMElement, 2: \Drupal\commerce_payment_page_integrity\Inventory\ObservedScript, 3: \DOMDocumentFragment}>
+   *   The command index, the element, the script, and the parsed markup of
+   *   the command the element is in.
+   */
+  protected function markupScripts(AjaxResponse $response, Request $request): array {
+    $site_base = $request->getSchemeAndHttpHost() . $request->getBasePath() . '/';
+    // Relative sources resolve against the page the markup is inserted into.
+    $referer = (string) $request->headers->get('Referer', '');
+    $document_url = str_starts_with($referer, $site_base) ? $referer : $request->getUri();
+    $found = [];
+    foreach ($response->getCommands() as $index => $command) {
+      $data = $command['data'] ?? NULL;
+      if (!is_string($data) || stripos($data, '<script') === FALSE) {
+        continue;
+      }
+      $markup = (new HTML5(['disable_html_ns' => TRUE, 'encoding' => 'UTF-8']))->loadHTMLFragment($data);
+      $elements = $markup->ownerDocument !== NULL ? (new \DOMXPath($markup->ownerDocument))->query('.//script', $markup) : FALSE;
+      foreach ($elements ?: [] as $element) {
+        if ($element instanceof \DOMElement && ($script = $this->extractor->fromElement($element, $document_url, $site_base)) !== NULL) {
+          $found[] = [(int) $index, $element, $script, $markup];
+        }
+      }
+    }
+    return $found;
   }
 
 }

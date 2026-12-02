@@ -109,12 +109,14 @@ class ScriptInventory {
    * @param string $source
    *   One of "live", "probe" or "ajax".
    *
-   * @return array{new: list<int>, changed: list<int>, unauthorized: list<int>}
+   * @return array{new: list<int>, changed: list<int>, unauthorized: list<int>, unrecorded: list<string>}
    *   IDs of items created, items whose content changed, and items present on
-   *   the page that are not authorized.
+   *   the page that are not authorized; and the keys of scripts not
+   *   inventoried because too many of their kind already await review, which
+   *   are not authorized either.
    */
   public function recordObservation(SensitivePage $page, array $scripts, string $source): array {
-    $result = ['new' => [], 'changed' => [], 'unauthorized' => []];
+    $result = ['new' => [], 'changed' => [], 'unauthorized' => [], 'unrecorded' => []];
     if (!$scripts) {
       return $result;
     }
@@ -148,6 +150,7 @@ class ScriptInventory {
                 '@page' => $page->label,
               ]),
               ['limit' => self::MAX_PENDING_EXTERNAL, 'example' => $script->identifier], $page->id);
+            $result['unrecorded'][] = $key;
             continue;
           }
           $pending_external++;
@@ -163,6 +166,7 @@ class ScriptInventory {
                 '@page' => $page->label,
               ]),
               ['limit' => $max_inline], $page->id);
+            $result['unrecorded'][] = $key;
             continue;
           }
           $pending_inline++;

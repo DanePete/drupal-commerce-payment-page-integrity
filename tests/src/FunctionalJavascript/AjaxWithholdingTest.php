@@ -77,15 +77,25 @@ class AjaxWithholdingTest extends WebDriverTestBase {
       $inventory->authorize($record->id, 'Part of the made-up payment page.', $reviewer);
     }
 
+    // Without a policy, a script written into the markup an AJAX response
+    // inserts runs: Drupal's AJAX code makes it a script element.
+    $this->drupalGet($page);
+    $this->assertJsCondition('window.cppiAuthorizedRan === true && document.readyState === "complete"', 10000);
+    $this->getSession()->getPage()->pressButton('Refresh');
+    $this->assertSession()->assertWaitOnAjaxRequest(30000);
+    $this->assertJsCondition('window.cppiAjaxMarkupRan === true', 10000);
+
     $this->config('commerce_payment_page_integrity.settings')->set('mode', 'enforce')->save();
     $this->drupalGet($page);
     $this->assertJsCondition('window.cppiAuthorizedRan === true && document.readyState === "complete"', 10000);
+    $this->assertTrue($this->getSession()->evaluateScript('typeof window.cppiAjaxMarkupRan === "undefined"'), 'A fresh page.');
 
     // The page's own AJAX rebuild.
     $this->getSession()->getPage()->pressButton('Refresh');
     $this->assertSession()->assertWaitOnAjaxRequest(30000);
     $this->assertTrue($this->assertSession()->waitForText('refreshed'), 'The AJAX rebuild answered.');
     $this->assertTrue($this->getSession()->evaluateScript('typeof window.cppiAjaxUnauthorizedRan === "undefined"'), 'The library the AJAX response attached was withheld.');
+    $this->assertTrue($this->getSession()->evaluateScript('typeof window.cppiAjaxMarkupRan === "undefined"'), 'The script in the inserted markup was withheld.');
 
     // AJAX from the payment page to a route that is not a payment page.
     $this->getSession()->getPage()->clickLink('Terms');

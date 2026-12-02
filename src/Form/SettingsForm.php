@@ -320,7 +320,7 @@ class SettingsForm extends ConfigFormBase {
     $form['monitor']['base_url'] = [
       '#type' => 'url',
       '#title' => $this->t('Storefront base URL'),
-      '#description' => $this->t('The address customers use, so the check sees what passes through any proxy or CDN. Required when cron runs from the command line, unless Drush is given the address with --uri.'),
+      '#description' => $this->t("The address customers use, so the check sees what passes through any proxy or CDN. Required when cron runs from the command line, unless Drush is given the address with --uri, and when cron runs in visitors' requests on a site without trusted host patterns."),
       '#default_value' => $config->get('monitor.base_url'),
       '#maxlength' => 512,
     ];
