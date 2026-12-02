@@ -125,6 +125,21 @@ class AdminFormsTest extends WebDriverTestBase {
   }
 
   /**
+   * Waits for the page a filter form leads to.
+   *
+   * The list is on the page before the filter is applied as well, so its
+   * presence says nothing; the address changes only once the filtered page
+   * has replaced it.
+   *
+   * @param string $query
+   *   A name=value pair the filtered page's address carries.
+   */
+  protected function expectFilteredPage(string $query): void {
+    $condition = 'window.location.search.indexOf(' . json_encode($query) . ') !== -1 && document.readyState === "complete"';
+    $this->assertTrue($this->getSession()->wait(20000, $condition), 'The filtered page has ' . $query . ' in its address.');
+  }
+
+  /**
    * Reads the saved settings afresh.
    *
    * The site saved them in another process. Resetting the config factory
@@ -433,7 +448,13 @@ class AdminFormsTest extends WebDriverTestBase {
     $id = $alerts->raise('violation', 'forms-1', AlertSeverity::Warning, 'Unauthorized script https://x.example.test/a.js was blocked on Review.', [], 'checkout.default.review');
     $alert = Url::fromRoute('commerce_payment_page_integrity.alert', ['alert_id' => $id]);
     $this->drupalGet($alert);
+    // Post the empty note whatever the browser would do with a required
+    // field, and wait for the form's own refusal: some themes let the browser
+    // stop the submission and some do not, and the page must be back before
+    // the next step types into it.
+    $this->getSession()->executeScript('document.querySelector(\'[name="note"]\').form.noValidate = true;');
     $page->pressButton('Resolve');
+    $this->expectText('What you found or did field is required.');
     $this->assertSame('open', $alerts->load($id)['status'] ?? NULL, 'An empty note answers nothing.');
     $this->typeAndPress(['note' => 'Looking into it with the provider.'], 'Acknowledge');
     $this->expectText('The alert is acknowledged.');
@@ -474,19 +495,19 @@ class AdminFormsTest extends WebDriverTestBase {
     $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.scripts'));
     $page->selectFieldOption('type', 'external');
     $page->pressButton('Filter');
+    $this->expectFilteredPage('type=external');
     $this->expectText('https://js.example.test/v3/');
     $this->assertSession()->pageTextNotContains('core/misc/drupal.js');
-    $this->assertStringContainsString('type=external', $this->getSession()->getCurrentUrl());
     $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.history'));
     $page->selectFieldOption('type', 'authorized');
     $page->pressButton('Filter');
+    $this->expectFilteredPage('type=authorized');
     $this->assertTrue($this->assertSession()->waitForElementVisible('css', 'table.cppi-table') !== NULL);
-    $this->assertStringContainsString('type=authorized', $this->getSession()->getCurrentUrl());
     $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.alerts'));
     $page->selectFieldOption('status', 'resolved');
     $page->pressButton('Filter');
+    $this->expectFilteredPage('status=resolved');
     $this->assertTrue($this->assertSession()->waitForElementVisible('css', 'table.cppi-table') !== NULL);
-    $this->assertStringContainsString('status=resolved', $this->getSession()->getCurrentUrl());
   }
 
   /**
