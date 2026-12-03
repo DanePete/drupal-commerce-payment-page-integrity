@@ -137,6 +137,9 @@ HTML;
       'external:https://evil.example.test/backslash.js',
       'inline:' . Integrity::hash($payload),
       'inline:' . Integrity::hash('steal()'),
+      // The parser cannot tell an SVG script from an HTML one a browser
+      // placed after leaving the SVG, so both sources are inventoried.
+      'external:https://js.example.test/decoy.js',
       'external:https://evil.example.test/svg.js',
       'external:https://evil.example.test/xlink.js',
       'external:https://evil.example.test/frame.js',
@@ -228,6 +231,127 @@ HTML;
     $this->assertNull(ScriptExtractor::localPath('https://cdn.example.test/store/a.js', self::BASE));
     $this->assertNull(ScriptExtractor::localPath('http://shop.example.test/store/a.js', self::BASE), 'Another scheme is another port.');
     $this->assertNull(ScriptExtractor::localPath('https://shop.example.test/store/', self::BASE));
+  }
+
+  /**
+   * Markup a browser parses into a script the parser does not see.
+   *
+   * @return array<string, array{string}>
+   *   Documents that each hide one script from the HTML5 parser.
+   */
+  public static function hiddenScriptProvider(): array {
+    return [
+      // A browser parses noscript as raw text when scripting is on, so the
+      // script after the first </noscript> runs; a parser without scripting
+      // reads it as an attribute value.
+      'noscript in body' => ['<body><noscript><p title="</noscript><script>steal()</script>"></p></noscript></body>'],
+      'noscript in head' => ['<html><head><noscript><style></noscript><script>steal()</script></style></noscript></head><body></body></html>'],
+      // In SVG, style and the other raw text elements hold markup.
+      'svg style' => ['<body><svg><style><script>steal()</script></style></svg></body>'],
+      'svg xmp' => ['<body><svg><xmp><script>steal()</script></xmp></svg></body>'],
+      'svg title' => ['<body><svg><title><script>steal()</script></title></svg></body>'],
+      // <!---> is a complete, empty comment.
+      'abrupt comment' => ['<body><!---><script>steal()</script>--></body>'],
+      // An end tag ends raw text whatever follows its name.
+      'end tag with a space' => ['<body><style>p{}</style ><script>steal()</script><style>a{}</style></body>'],
+      // A decoy the parser builds where a browser has a comment must not
+      // stand in for the script it missed.
+      'decoy in a comment' => ['<body><style>p{}</style ><!-- </style><script>decoy()</script> --><!---><script>steal()</script>--></body>'],
+      // The parser reads the script to "</script>"; a browser runs less.
+      'script end tag with a space' => ['<body><script>a()</script ><script>steal()</script></body>'],
+      // Where an svg makes the context uncertain, a comment inside style
+      // content is not trusted to hide anything.
+      // In a script, "<!--<script>" makes the next "</script>" text, so a
+      // browser runs more code than the parser hashed.
+      'double escaped script' => ['<body><script><!--<script>document.write("x")</script>steal()--></script></body>'],
+      'svg style comment' => ['<body><svg><p><style><!--</style><!---><script>steal()</script>--></style></p></svg></body>'],
+    ];
+  }
+
+  /**
+   * A script hidden from the parser is counted, not silently dropped.
+   *
+   * @param string $html
+   *   The document.
+   */
+  #[DataProvider('hiddenScriptProvider')]
+  public function testHiddenScriptsAreCounted(string $html): void {
+    $result = (new ScriptExtractor())->extract($html, 'https://shop.example.test/store/checkout/7/review', self::BASE);
+    $this->assertGreaterThanOrEqual(1, $result->unparsedScripts);
+  }
+
+  /**
+   * Ordinary pages have no unparsed scripts.
+   */
+  public function testNoUnparsedScriptsInOrdinaryMarkup(): void {
+    $html = '<!DOCTYPE html><html><head><script src="/store/a.js"></script>'
+      . '<script>document.write("<script src=\'/store/b.js\'><\/script>");</script>'
+      . '<noscript><img src="/store/pixel.gif" alt=""></noscript></head>'
+      . '<body><template><script>t()</script></template><SCRIPT>x()</SCRIPT>'
+      . '<svg><script href="/store/c.js"></script></svg><p>&lt;script&gt; is escaped text.</p>'
+      . '<iframe srcdoc="&lt;script&gt;inFrame()&lt;/script&gt;"></iframe></body></html>';
+    $result = (new ScriptExtractor())->extract($html, 'https://shop.example.test/store/checkout/7/review', self::BASE);
+    $this->assertSame(0, $result->unparsedScripts);
+  }
+
+  /**
+   * Script tags a browser never runs are not unparsed scripts.
+   *
+   * @return array<string, array{string}>
+   *   Documents whose script tags are commented out or text.
+   */
+  public static function inertScriptTagProvider(): array {
+    return [
+      'commented out' => ['<html><head><!-- <script src="/store/old.js"></script> --></head><body><p>x</p></body></html>'],
+      'commented out, bang' => ['<body><!-- <script>old()</script> --!><p>x</p></body>'],
+      'conditional comment' => ['<html><head><!--[if lt IE 9]><script src="/store/html5shiv.js"></script><![endif]--></head><body></body></html>'],
+      'downlevel-revealed comment' => ['<html><head><!--[if !IE]><!--><script src="/store/modern.js"></script><!--<![endif]--></head></html>'],
+      'textarea' => ['<body><textarea><script>alert(1)</script></textarea></body>'],
+      'title' => ['<html><head><title>&lt;script&gt; <script>x</script></title></head></html>'],
+      'style' => ['<head><style>/* <script>x</script> */ p { color: red; }</style></head>'],
+      'noscript' => ['<body><noscript><script src="/store/fallback.js"></script></noscript></body>'],
+      'attribute' => ['<body><div data-example="<script>x()</script>"></div></body>'],
+      'unterminated comment' => ['<body><p>x</p><!-- <script>old()</script>'],
+    ];
+  }
+
+  /**
+   * Commented-out and textual script tags count as nothing.
+   *
+   * @param string $html
+   *   The document.
+   */
+  #[DataProvider('inertScriptTagProvider')]
+  public function testInertScriptTags(string $html): void {
+    $result = (new ScriptExtractor())->extract($html, 'https://shop.example.test/store/checkout/7/review', self::BASE);
+    $this->assertSame(0, $result->unparsedScripts);
+  }
+
+  /**
+   * A script's source is found wherever a browser would take it from.
+   *
+   * The parser keeps content after a <p> or in <desc> inside the SVG element,
+   * where a browser has already left SVG, so the script is an HTML one and
+   * runs from its src.
+   */
+  public function testScriptsThatLeftSvg(): void {
+    $html = '<body><svg><p><script src="https://evil.example.test/breakout.js"></script></p></svg>'
+      . '<svg><desc><script src="https://evil.example.test/desc.js"></script></desc></svg></body>';
+    $scripts = $this->extract($html);
+    $this->assertArrayHasKey('external:https://evil.example.test/breakout.js', $scripts);
+    $this->assertArrayHasKey('external:https://evil.example.test/desc.js', $scripts);
+  }
+
+  /**
+   * Every way of writing an inline handler or javascript: URL is counted.
+   */
+  public function testInlineHandlerForms(): void {
+    $html = '<body><a href="java&#10;script:steal()">a</a><a href="&#1;javascript:steal()">b</a>'
+      . '<form action="javascript:steal()"><button formaction="JavaScript:steal()">c</button></form>'
+      . '<iframe src="javascript:steal()"></iframe><svg><a xlink:href="javascript:steal()"><text>d</text></a></svg>'
+      . '<a href="/store/javascript:not-a-url">e</a></body>';
+    $result = (new ScriptExtractor())->extract($html, 'https://shop.example.test/store/checkout/7/review', self::BASE);
+    $this->assertSame(6, $result->inlineHandlers);
   }
 
   /**

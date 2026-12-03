@@ -487,6 +487,7 @@ class IntegrityCheck {
     $snapshot = NULL;
     $http = 0;
     $handlers = 0;
+    $unparsed = 0;
     $state = $this->pages->load($page->id);
 
     foreach ($plan as $entry) {
@@ -579,6 +580,7 @@ class IntegrityCheck {
         $observed[$script->key()] = $script;
       }
       $handlers = max($handlers, $extraction->inlineHandlers);
+      $unparsed = max($unparsed, $extraction->unparsedScripts);
       $reason = $provider?->verifyProbe($page, $entry['variant'], $response->body, $prepared);
       if ($reason !== NULL) {
         $incomplete[] = $reason instanceof TranslatableMarkup ? $reason : (string) $reason;
@@ -669,6 +671,24 @@ class IntegrityCheck {
             [], $page->id, $record->id);
         }
       }
+    }
+
+    // A script tag the parser could not place is a script a browser may run
+    // that nobody can review: never a clean result.
+    if ($unparsed > 0) {
+      $findings += $unparsed;
+      $notes[] = new TranslatableMarkup('Script tags the parser could not place, whose scripts a browser may run: @count.', [
+        '@count' => $unparsed,
+      ]);
+      $this->alertManager->raise('unparsed_script', $page->id, AlertSeverity::Warning,
+        new TranslatableMarkup('@page holds @count script tags that a browser may run but the inventory cannot read, written the way skimmers hide from tools (inside noscript, SVG or odd comments). Inspect the page source.', [
+          '@page' => $page->label,
+          '@count' => $unparsed,
+        ]),
+        ['count' => $unparsed, 'source' => 'probe'], $page->id);
+    }
+    else {
+      $this->alertManager->resolveOpen('unparsed_script', $page->id, new TranslatableMarkup('Every script tag was readable at a later check.'));
     }
 
     if ($handlers > 0 && $this->policy->isActive()) {

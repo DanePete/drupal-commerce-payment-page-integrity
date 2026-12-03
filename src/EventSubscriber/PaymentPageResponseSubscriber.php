@@ -164,6 +164,7 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
     if ($response instanceof AjaxResponse) {
       if ($this->policy->isActive() && !$this->policy->isReportOnly()) {
         $this->withholdUnauthorizedLibraries($response, $request);
+        $this->withholdUnauthorizedAddJs($response, $request);
         $this->withholdUnauthorizedMarkupScripts($response, $request);
       }
       if (!ProbeAuthenticationProvider::isProbeRequest($request) && $this->recorder->claim($page, 'ajax')) {
@@ -199,13 +200,21 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
           }
         }
       }
-      foreach ($this->markupScripts($response, $request) as [, , $script]) {
+      // Scripts without a URL (inline ones, data: URLs) run too: Drupal's
+      // AJAX code makes each a script of the page.
+      $inline = [];
+      $unparsed = [];
+      foreach ($this->markupScripts($response, $request, $unparsed) as [, , $script]) {
         if ($script->url !== NULL) {
           $urls[] = $script->url;
         }
+        else {
+          $inline[] = $script;
+        }
       }
-      if ($urls) {
-        $this->recorder->queueAjax($page, $urls, $request->getUri(), $request->getSchemeAndHttpHost() . $request->getBasePath() . '/');
+      $this->collector->addUnparsed(array_sum($unparsed));
+      if ($urls || $inline) {
+        $this->recorder->queueAjax($page, $urls, $request->getUri(), $request->getSchemeAndHttpHost() . $request->getBasePath() . '/', $inline);
       }
     }
     $this->recorder->flush($page);
@@ -335,7 +344,8 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
    */
   protected function withholdUnauthorizedMarkupScripts(AjaxResponse $response, Request $request): void {
     $changed = [];
-    foreach ($this->markupScripts($response, $request) as [$index, $element, $script, $markup]) {
+    $unparsed = [];
+    foreach ($this->markupScripts($response, $request, $unparsed) as [$index, $element, $script, $markup]) {
       if ($this->authorizer->decide($script)['allowed']) {
         continue;
       }
@@ -343,12 +353,68 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
       $this->collector->addRefused($script);
       $changed[$index] = $markup;
     }
-    if (!$changed) {
+    if (!$changed && !$unparsed) {
       return;
     }
     $commands = &$response->getCommands();
     foreach ($changed as $index => $markup) {
       $commands[$index]['data'] = (new HTML5(['disable_html_ns' => TRUE]))->saveHTML($markup);
+    }
+    // A script tag the parser could not place may be one a browser builds
+    // and Drupal's AJAX code runs, and it cannot be authorized because
+    // nobody can read it: the markup is not sent at all.
+    foreach ($unparsed as $index => $count) {
+      $commands[$index]['data'] = '';
+      $this->collector->addUnparsed($count);
+    }
+  }
+
+  /**
+   * Removes unauthorized scripts from add_js commands a response added itself.
+   *
+   * Core turns attached libraries into add_js commands after this runs, and
+   * those are decided library by library above; a command a controller or
+   * form callback added directly would load its scripts unchecked, trusted
+   * under 'strict-dynamic' because Drupal's AJAX code inserts them.
+   *
+   * @param \Drupal\Core\Ajax\AjaxResponse $response
+   *   The response.
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   The request.
+   */
+  protected function withholdUnauthorizedAddJs(AjaxResponse $response, Request $request): void {
+    $site_base = $request->getSchemeAndHttpHost() . $request->getBasePath() . '/';
+    $referer = (string) $request->headers->get('Referer', '');
+    $document_url = str_starts_with($referer, $site_base) ? $referer : $request->getUri();
+    $commands = &$response->getCommands();
+    $emptied = FALSE;
+    foreach ($commands as $index => $command) {
+      if (($command['command'] ?? NULL) !== 'add_js' || !is_array($command['data'] ?? NULL)) {
+        continue;
+      }
+      $kept = [];
+      foreach ($command['data'] as $item) {
+        $src = is_array($item) && is_string($item['src'] ?? NULL) ? $item['src'] : '';
+        $script = $this->extractor->fromSource($src, $document_url, $site_base) ?? ScriptExtractor::fromDataUrl($src);
+        if ($script !== NULL && $this->authorizer->decide($script)['allowed']) {
+          $kept[] = $item;
+        }
+        elseif ($script !== NULL) {
+          $this->collector->addRefused($script);
+        }
+      }
+      if (!$kept) {
+        // An add_js command with no script never completes in the browser
+        // (loadjs waits for none), which would hang every later command.
+        unset($commands[$index]);
+        $emptied = TRUE;
+      }
+      elseif (count($kept) !== count($command['data'])) {
+        $commands[$index]['data'] = $kept;
+      }
+    }
+    if ($emptied) {
+      $commands = array_values($commands);
     }
   }
 
@@ -359,17 +425,21 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
    *   The response.
    * @param \Symfony\Component\HttpFoundation\Request $request
    *   The request.
+   * @param array<int, int> $unparsed
+   *   Set to the number of script tags the parser could not place, keyed by
+   *   the index of each command that has any.
    *
    * @return list<array{0: int, 1: \DOMElement, 2: \Drupal\commerce_payment_page_integrity\Inventory\ObservedScript, 3: \DOMDocumentFragment}>
    *   The command index, the element, the script, and the parsed markup of
    *   the command the element is in.
    */
-  protected function markupScripts(AjaxResponse $response, Request $request): array {
+  protected function markupScripts(AjaxResponse $response, Request $request, array &$unparsed = []): array {
     $site_base = $request->getSchemeAndHttpHost() . $request->getBasePath() . '/';
     // Relative sources resolve against the page the markup is inserted into.
     $referer = (string) $request->headers->get('Referer', '');
     $document_url = str_starts_with($referer, $site_base) ? $referer : $request->getUri();
     $found = [];
+    $unparsed = [];
     foreach ($response->getCommands() as $index => $command) {
       $data = $command['data'] ?? NULL;
       if (!is_string($data) || stripos($data, '<script') === FALSE) {
@@ -377,9 +447,15 @@ class PaymentPageResponseSubscriber implements EventSubscriberInterface {
       }
       $markup = (new HTML5(['disable_html_ns' => TRUE, 'encoding' => 'UTF-8']))->loadHTMLFragment($data);
       $elements = $markup->ownerDocument !== NULL ? (new \DOMXPath($markup->ownerDocument))->query('.//script', $markup) : FALSE;
+      $count = ScriptExtractor::unparsedScripts($data, $elements ?: []);
+      if ($count > 0) {
+        $unparsed[(int) $index] = $count;
+      }
       foreach ($elements ?: [] as $element) {
-        if ($element instanceof \DOMElement && ($script = $this->extractor->fromElement($element, $document_url, $site_base)) !== NULL) {
-          $found[] = [(int) $index, $element, $script, $markup];
+        if ($element instanceof \DOMElement) {
+          foreach ($this->extractor->scriptsFromElement($element, $document_url, $site_base) as $script) {
+            $found[] = [(int) $index, $element, $script, $markup];
+          }
         }
       }
     }

@@ -111,6 +111,10 @@ commerce_payment_page_integrity.export_download:
     _controller: '\Drupal\commerce_payment_page_integrity\Controller\ExportController::download'
   requirements:
     _permission: 'view payment page integrity'
+    # Downloading is recorded in the history (and lets the module be
+    # uninstalled for a week), so another site must not be able to make a
+    # reader's browser do it.
+    _csrf_token: 'TRUE'
     dataset: 'all|inventory|history|alerts|violations|pages'
     format: 'csv|json'
   options:

@@ -280,10 +280,8 @@ class AdminWorkflowTest extends BrowserTestBase {
     $this->assertSession()->pageTextNotContains('Drupal core JavaScript, needed by every behavior on the page.');
 
     // Evidence downloads.
-    $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.export_download', [
-      'dataset' => 'inventory',
-      'format' => 'csv',
-    ]));
+    $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.export'));
+    $this->clickLink('CSV of inventory');
     $this->assertSession()->statusCodeEquals(200);
     $this->assertSession()->responseHeaderContains('Content-Type', 'text/csv');
     $this->assertSession()->responseHeaderContains('Content-Disposition', 'attachment; filename="payment-page-integrity-inventory-');
@@ -294,16 +292,12 @@ class AdminWorkflowTest extends BrowserTestBase {
     $this->assertStringContainsString('jane.admin', $csv);
 
     $this->container->get(AlertManager::class)->raise('violation', 'formula', AlertSeverity::Notice, '=HYPERLINK("https://evil.example.test","open")', [], $page->id, NULL);
-    $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.export_download', [
-      'dataset' => 'alerts',
-      'format' => 'csv',
-    ]));
+    $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.export'));
+    $this->clickLink('CSV of alerts');
     $this->assertStringContainsString("\"'=HYPERLINK(\"\"https://evil.example.test\"\",\"\"open\"\")\"", $this->getSession()->getPage()->getContent(), 'A formula from untrusted input is neutralized.');
 
-    $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.export_download', [
-      'dataset' => 'all',
-      'format' => 'json',
-    ]));
+    $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.export'));
+    $this->clickLink('JSON of all');
     $data = json_decode($this->getSession()->getPage()->getContent(), TRUE);
     $this->assertIsArray($data);
     $this->assertSame(['context', 'inventory', 'history', 'alerts', 'violations', 'pages'], array_keys($data));

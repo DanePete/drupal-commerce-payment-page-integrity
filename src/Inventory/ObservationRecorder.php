@@ -121,9 +121,18 @@ class ObservationRecorder {
    *   The absolute request URL.
    * @param string $site_base
    *   The absolute site base URL with base path and trailing slash.
+   * @param list<\Drupal\commerce_payment_page_integrity\Inventory\ObservedScript> $scripts
+   *   Scripts without a URL that the response's markup carries: inline ones
+   *   and data: URLs, which Drupal's AJAX code runs as well.
    */
-  public function queueAjax(SensitivePage $page, array $urls, string $document_url, string $site_base): void {
-    $this->queue[] = ['page' => $page, 'urls' => $urls, 'document_url' => $document_url, 'site_base' => $site_base];
+  public function queueAjax(SensitivePage $page, array $urls, string $document_url, string $site_base, array $scripts = []): void {
+    $this->queue[] = [
+      'page' => $page,
+      'urls' => $urls,
+      'scripts' => $scripts,
+      'document_url' => $document_url,
+      'site_base' => $site_base,
+    ];
   }
 
   /**
@@ -146,10 +155,20 @@ class ObservationRecorder {
             ['identifier' => $script->identifier, 'type' => $script->type->value], $page->id);
         }
       }
+      if ($page !== NULL && $this->collector->unparsed() > 0) {
+        $this->raiseUnparsed($page, $this->collector->unparsed(), 'ajax');
+      }
       foreach ($this->queue as $item) {
-        $scripts = isset($item['html'])
-          ? $this->extractor->extract($item['html'], $item['document_url'], $item['site_base'])->scripts
-          : $this->fromUrls($item['urls'] ?? [], $item['document_url'], $item['site_base']);
+        if (isset($item['html'])) {
+          $extraction = $this->extractor->extract($item['html'], $item['document_url'], $item['site_base']);
+          $scripts = $extraction->scripts;
+          if ($extraction->unparsedScripts > 0) {
+            $this->raiseUnparsed($item['page'], $extraction->unparsedScripts, 'live');
+          }
+        }
+        else {
+          $scripts = array_merge($this->fromUrls($item['urls'] ?? [], $item['document_url'], $item['site_base']), $item['scripts'] ?? []);
+        }
         $this->inventory->recordObservation($item['page'], $this->withLocalHashes($scripts), isset($item['html']) ? 'live' : 'ajax');
       }
     }
@@ -159,6 +178,25 @@ class ObservationRecorder {
       Error::logException($this->logger, $e);
     }
     $this->queue = [];
+  }
+
+  /**
+   * Raises the alert about script tags the parser could not place.
+   *
+   * @param \Drupal\commerce_payment_page_integrity\Page\SensitivePage $page
+   *   The page.
+   * @param int $count
+   *   How many.
+   * @param string $source
+   *   Where they were seen: "live" or "ajax".
+   */
+  protected function raiseUnparsed(SensitivePage $page, int $count, string $source): void {
+    $this->alertManager->raise('unparsed_script', $page->id, AlertSeverity::Warning,
+      new TranslatableMarkup('@page holds @count script tags that a browser may run but the inventory cannot read, written the way skimmers hide from tools (inside noscript, SVG or odd comments). Inspect the page source.', [
+        '@page' => $page->label,
+        '@count' => $count,
+      ]),
+      ['count' => $count, 'source' => $source], $page->id);
   }
 
   /**
@@ -177,7 +215,7 @@ class ObservationRecorder {
   protected function fromUrls(array $urls, string $document_url, string $site_base): array {
     $scripts = [];
     foreach ($urls as $url) {
-      $script = $this->extractor->fromSource($url, $document_url, $site_base);
+      $script = $this->extractor->fromSource($url, $document_url, $site_base) ?? ScriptExtractor::fromDataUrl($url);
       if ($script !== NULL) {
         $scripts[] = $script;
       }

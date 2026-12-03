@@ -96,6 +96,31 @@ class ViolationRecorderTest extends IntegrityKernelTestBase {
   }
 
   /**
+   * A kind seen again after its alert was resolved alerts again.
+   *
+   * Inline scripts of a page all share one kind (the browser reports
+   * "inline", not the script), so without this a resolved alert would
+   * silence every later inline skimmer on that page.
+   */
+  public function testRecurrenceAfterResolveAlertsAgain(): void {
+    $page = $this->page();
+    $base = 'https://shop.example.test/';
+    $alerts = $this->container()->get(AlertManager::class);
+    $this->recorder->record($page, [$this->report('inline')], $base);
+    $open = $alerts->list(['type' => 'violation', 'status' => 'unresolved'], NULL);
+    $this->assertCount(1, $open);
+
+    // While the alert is open, repeats are counted on it.
+    $this->recorder->record($page, [$this->report('inline')], $base);
+    $this->assertSame(2, (int) ($alerts->load((int) $open[0]['id'])['occurrences'] ?? 0));
+
+    // Someone resolves it; the skimmer comes back.
+    $alerts->respond((int) $open[0]['id'], 'resolved', 'Removed the block that added it.', $this->createUser());
+    $this->recorder->record($page, [$this->report('inline')], $base);
+    $this->assertCount(1, $alerts->list(['type' => 'violation', 'status' => 'unresolved'], NULL), 'The recurrence raised a new alert.');
+  }
+
+  /**
    * A full table makes room for a new kind instead of refusing it.
    */
   public function testFullTable(): void {

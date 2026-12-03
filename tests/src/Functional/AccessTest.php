@@ -6,6 +6,7 @@ namespace Drupal\Tests\commerce_payment_page_integrity\Functional;
 
 use Drupal\commerce_payment_page_integrity\Alert\AlertManager;
 use Drupal\commerce_payment_page_integrity\Alert\AlertSeverity;
+use Drupal\commerce_payment_page_integrity\History\EventLog;
 use Drupal\commerce_payment_page_integrity\Inventory\ObservedScript;
 use Drupal\commerce_payment_page_integrity\Inventory\ScriptInventory;
 use Drupal\commerce_payment_page_integrity\Inventory\ScriptType;
@@ -59,8 +60,6 @@ class AccessTest extends BrowserTestBase {
       Url::fromRoute('commerce_payment_page_integrity.violations'),
       Url::fromRoute('commerce_payment_page_integrity.history'),
       Url::fromRoute('commerce_payment_page_integrity.export'),
-      Url::fromRoute('commerce_payment_page_integrity.export_download', ['dataset' => 'inventory', 'format' => 'csv']),
-      Url::fromRoute('commerce_payment_page_integrity.export_download', ['dataset' => 'all', 'format' => 'json']),
     ];
     $authorize_routes = [Url::fromRoute('commerce_payment_page_integrity.script_add')];
     $respond_routes = [Url::fromRoute('commerce_payment_page_integrity.run_check')];
@@ -83,6 +82,21 @@ class AccessTest extends BrowserTestBase {
     $expect($view_routes, $all);
     $this->assertSession()->pageTextNotContains('Decision');
 
+    // Downloading writes the history, so a download link carries a token: a
+    // page elsewhere cannot make a reader's browser record an export.
+    $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.export_download', [
+      'dataset' => 'inventory',
+      'format' => 'csv',
+    ]));
+    $this->assertSession()->statusCodeEquals(403);
+    $this->assertSame([], $this->container->get(EventLog::class)->load(['type' => 'evidence_exported'], 10), 'A download without the token records nothing.');
+    $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.export'));
+    $this->clickLink('CSV of inventory');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.export'));
+    $this->clickLink('JSON of all');
+    $this->assertSession()->statusCodeEquals(200);
+
     $this->drupalLogin($this->drupalCreateUser(['view payment page integrity', 'authorize payment page scripts']));
     $expect(array_merge($view_routes, $authorize_routes), $all);
 
@@ -103,8 +117,10 @@ class AccessTest extends BrowserTestBase {
     $this->assertSession()->statusCodeEquals(404);
     $this->drupalGet(Url::fromRoute('commerce_payment_page_integrity.page', ['page_id' => 'checkout.none.none']));
     $this->assertSession()->statusCodeEquals(404);
+    // Without the download token the request is refused before the dataset
+    // is looked at.
     $this->drupalGet('/admin/commerce/config/payment/page-integrity/export/all/csv');
-    $this->assertSession()->statusCodeEquals(404);
+    $this->assertSession()->statusCodeEquals(403);
 
     // The report endpoint takes POST only, from anyone.
     $this->drupalLogout();

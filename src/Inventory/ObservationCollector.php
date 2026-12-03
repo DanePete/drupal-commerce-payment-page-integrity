@@ -29,6 +29,11 @@ class ObservationCollector {
   protected array $refused = [];
 
   /**
+   * Script tags in AJAX markup that the parser could not place.
+   */
+  protected int $unparsed = 0;
+
+  /**
    * Records a script element Drupal rendered.
    *
    * @param string $url
@@ -68,6 +73,23 @@ class ObservationCollector {
    */
   public function refused(): array {
     return array_values($this->refused);
+  }
+
+  /**
+   * Counts script tags in markup that the parser could not place.
+   *
+   * @param int $count
+   *   How many.
+   */
+  public function addUnparsed(int $count): void {
+    $this->unparsed += $count;
+  }
+
+  /**
+   * Returns how many script tags could not be placed in this request.
+   */
+  public function unparsed(): int {
+    return $this->unparsed;
   }
 
 }

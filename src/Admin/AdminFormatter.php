@@ -196,6 +196,7 @@ class AdminFormatter {
       'script_fetch_failed' => $this->t('Script could not be downloaded'),
       'dynamic_inline_script' => $this->t('Inline scripts that differ per view'),
       'inline_handlers' => $this->t('Inline event handlers'),
+      'unparsed_script' => $this->t('Script tag the inventory cannot read'),
       'initial_inventory' => $this->t('First inventory awaiting review'),
       'violation' => $this->t('Browser violation report'),
       'violation_flood' => $this->t('More violation reports than the allowance'),

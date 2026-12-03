@@ -84,6 +84,12 @@ class AjaxWithholdingTest extends WebDriverTestBase {
     $this->getSession()->getPage()->pressButton('Refresh');
     $this->assertSession()->assertWaitOnAjaxRequest(30000);
     $this->assertJsCondition('window.cppiAjaxMarkupRan === true', 10000);
+    // The browser runs the scripts a parser can be made to miss, and one
+    // from an add_js command of the callback's own.
+    $this->assertJsCondition('window.cppiCommentRan === true', 10000);
+    $this->assertJsCondition('window.cppiSvgStyleRan === true', 10000);
+    $this->assertJsCondition('window.cppiSvgRan === true', 10000);
+    $this->assertJsCondition('window.cppiAddJsRan === true', 10000);
 
     $this->config('commerce_payment_page_integrity.settings')->set('mode', 'enforce')->save();
     $this->drupalGet($page);
@@ -96,6 +102,10 @@ class AjaxWithholdingTest extends WebDriverTestBase {
     $this->assertTrue($this->assertSession()->waitForText('refreshed'), 'The AJAX rebuild answered.');
     $this->assertTrue($this->getSession()->evaluateScript('typeof window.cppiAjaxUnauthorizedRan === "undefined"'), 'The library the AJAX response attached was withheld.');
     $this->assertTrue($this->getSession()->evaluateScript('typeof window.cppiAjaxMarkupRan === "undefined"'), 'The script in the inserted markup was withheld.');
+    $this->assertTrue($this->getSession()->evaluateScript('typeof window.cppiCommentRan === "undefined"'), 'The script after an empty comment was withheld.');
+    $this->assertTrue($this->getSession()->evaluateScript('typeof window.cppiSvgStyleRan === "undefined"'), 'The script in an SVG style element was withheld.');
+    $this->assertTrue($this->getSession()->evaluateScript('typeof window.cppiSvgRan === "undefined"'), 'The script after the SVG was left was withheld.');
+    $this->assertTrue($this->getSession()->evaluateScript('typeof window.cppiAddJsRan === "undefined"'), 'The add_js script was withheld.');
 
     // AJAX from the payment page to a route that is not a payment page.
     $this->getSession()->getPage()->clickLink('Terms');

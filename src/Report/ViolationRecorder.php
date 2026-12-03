@@ -133,13 +133,19 @@ class ViolationRecorder {
       $known = $this->knownScript($report->blocked, $site_base);
       $report = $this->reduce($report, $known, $site_base);
       $key = $report->aggregateKey($page->id);
-      $exists = (bool) Query::run($this->database->select('cppi_violation', 'v')->fields('v', ['id'])->condition('v.report_key', $key))->fetchField();
-      if ($exists) {
+      $existing = Query::run($this->database->select('cppi_violation', 'v')->fields('v', ['id', 'noise'])->condition('v.report_key', $key))->fetchAssoc();
+      if ($existing) {
         $this->database->update('cppi_violation')
           ->fields(['last_seen' => $now])
           ->expression('occurrences', '[occurrences] + 1')
           ->condition('report_key', $key)
           ->execute();
+        // Counted on the open alert, or alerted again once that alert was
+        // resolved: a skimmer that comes back must not be silent because its
+        // kind was seen before. Every inline script of a page is one kind.
+        if (!(int) $existing['noise']) {
+          $this->alert($page, $report, $known);
+        }
         continue;
       }
       if (!$this->claimNewKind($sender)) {

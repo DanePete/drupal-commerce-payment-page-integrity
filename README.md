@@ -256,8 +256,8 @@ $config['commerce_payment_page_integrity.settings']['monitor']['base_url']
    type and device; review what is reported on the *Violation reports* tab.
 5. **Enforce.** Browsers then refuse unauthorized scripts on payment pages,
    and AJAX responses requested from a payment page stop carrying
-   unauthorized libraries, whichever route serves them (the checkout form, a
-   view, a dialog).
+   unauthorized libraries, scripts in their markup or `add_js` commands,
+   whichever route serves them (the checkout form, a view, a dialog).
 
 ### Day to day
 
@@ -319,6 +319,8 @@ The *Export* tab downloads, as CSV or JSON:
 | pages | monitored pages, header baselines (who accepted them, when) and last check |
 | all (JSON) | all of the above with the settings in force and the result of verifying the history chain |
 
+Each download is recorded in the history, so download links carry a
+token and another site cannot make a reader's browser download.
 `drush payment-page-integrity:export all > evidence.json` does the same from
 the command line. CSV cells that a spreadsheet would treat as formulas are
 neutralized, including after a separator.
@@ -505,14 +507,36 @@ tags, and on module changes.
    scripts that Drupal's trusted AJAX code inserts. The page an AJAX request
    comes from is found from its `Referer`, so this applies to any route a
    payment page calls (a view, a dialog), not only to the checkout form;
-   `AjaxWithholdingTest` checks both. A site that sends `Referrer-Policy:
-   no-referrer` hides that, and then only AJAX served by the payment page's
-   own route is checked.
+   `AjaxWithholdingTest` checks both. The same goes for `add_js` commands a
+   callback adds itself, and for script elements written into the markup of
+   a command; markup holding a script tag the parser cannot place (see
+   below) is not sent at all. A site that sends `Referrer-Policy:
+   no-referrer` hides the referring page, and then only AJAX served by the
+   payment page's own route is checked.
 6. **After the response (TERMINATE).** The page as sent is parsed with an
    HTML5 parser (the one core uses) and inventoried, at most once per page per
    configured interval, so customers never wait for it and busy checkouts do
    not write on every view. Scripts are attributed to the library asset they
-   were rendered from.
+   were rendered from. AJAX responses are inventoried the same way, inline
+   scripts in their markup included.
+
+The HTML5 parser (the one core uses) does not build every page exactly as a
+browser does: it reads `noscript` as markup where a browser with scripting
+reads raw text, keeps SVG's `style` raw, and ends some comments, raw text and
+scripts in other places, each of which can hide a script from it. So the
+markup is also read with the HTML tokenizer's own rules for where comments,
+raw text (`style`, `textarea`, `title`, `noscript`, …) and script content
+end, and every script tag found that way must match a script element the
+parser built, with the same type, sources and content. One that matches
+none is a script the inventory cannot read: the check reports it as a
+finding, page views and AJAX responses raise a *Script tag the inventory
+cannot read* alert, and under enforce AJAX markup holding one is withheld.
+Commented-out scripts, old conditional comments and script tags shown as
+text (in a `textarea`, an attribute) are skipped, as a browser skips them.
+After an `svg`, `math` or `select` element, which can change whether an
+element's content is raw text, such content is read as possible markup,
+which can only find more. A script in SVG is inventoried by both its `src`
+and its `href`, since a browser may already have left the SVG.
 
 ### The policy
 
@@ -668,7 +692,9 @@ Reports are unauthenticated, so the endpoint is built for made-up ones:
 - **Alerts are grouped and ordered.** New kinds alert (a warning for an
   unknown script, a notice for one already awaiting review, nothing for
   browser extension noise), one alert per page, directive, disposition and
-  origin, so a flood of made-up URLs on one origin is one alert. Critical
+  origin, so a flood of made-up URLs on one origin is one alert. A kind
+  seen before counts on its open alert, or raises a new one once that alert
+  was resolved, so a script that comes back is never silent. Critical
   alerts are emailed at once, whatever the hourly email limit; the digest
   sends the most severe first and says how many are still waiting.
 
@@ -861,6 +887,15 @@ per-script authorization and integrity possible.
   script that commerce_paypal loads from JavaScript. It only matters if you
   restrict `style-src` through additional directives; leave `style-src` out
   in that case.
+- **"Script tag the inventory cannot read".** A browser builds a script on
+  the page that the inventory did not see as it will run: one after a
+  `noscript`, inside SVG or after an odd comment (how skimmers hide from
+  tools), or one whose content a browser reads further than the parser (a
+  `</script >` end tag, `<!--<script>` inside a script). Commented-out
+  scripts and conditional comments do not raise it. After an inline `svg`
+  or a `select`, a script tag written inside a `style`, `textarea` or
+  `title` may still raise it; move such text out. Find the script in the
+  page source.
 - **A script is missing from the inventory.** It may be added only for some
   customers, or by a script at run time; browse those journeys, or add the
   origin by hand.

@@ -14,3 +14,11 @@ commerce_payment_page_integrity_test.dialog:
   requirements:
     # The terms dialog a payment page links to.
     _access: 'TRUE'
+
+commerce_payment_page_integrity_test.markup:
+  path: '/cppi-test/markup'
+  defaults:
+    _controller: '\Drupal\commerce_payment_page_integrity_test\Controller\DialogController::markup'
+  requirements:
+    # Another AJAX route the made-up payment page calls.
+    _access: 'TRUE'

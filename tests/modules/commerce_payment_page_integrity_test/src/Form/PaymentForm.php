@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\commerce_payment_page_integrity_test\Form;
 
+use Drupal\Core\Ajax\AddJsCommand;
 use Drupal\Core\Ajax\AjaxResponse;
 use Drupal\Core\Ajax\HtmlCommand;
 use Drupal\Core\Form\FormBase;
@@ -37,7 +38,7 @@ class PaymentForm extends FormBase {
     $form['#attached']['library'][] = 'core/drupal.ajax';
     $form['#attached']['library'][] = 'commerce_payment_page_integrity_test/authorized';
     $form['card'] = ['#type' => 'textfield', '#title' => $this->t('Card holder')];
-    $form['result'] = ['#markup' => '<div id="cppi-test-result"></div>'];
+    $form['result'] = ['#markup' => '<div id="cppi-test-result"></div><div id="cppi-test-hidden"></div>'];
     $form['refresh'] = [
       '#type' => 'button',
       '#value' => $this->t('Refresh'),
@@ -67,6 +68,14 @@ class PaymentForm extends FormBase {
   public function refresh(array &$form, FormStateInterface $form_state): AjaxResponse {
     $response = new AjaxResponse();
     $response->addCommand(new HtmlCommand('#cppi-test-result', 'refreshed<script src="data:text/javascript,window.cppiAjaxMarkupRan%20%3D%20true%3B"></script>'));
+    // Scripts the HTML5 parser does not see as a browser does: after an
+    // empty comment written <!--->, inside an SVG style element (which holds
+    // markup, and the <p> leaves the SVG), and after the SVG was left; and
+    // one added by an add_js command of the callback's own.
+    $response->addCommand(new HtmlCommand('#cppi-test-hidden', '<!---><script src="data:text/javascript,window.cppiCommentRan%20%3D%20true%3B"></script>-->'
+      . '<svg><style><p><script src="data:text/javascript,window.cppiSvgStyleRan%20%3D%20true%3B"></script></p></style></svg>'
+      . '<svg><p><script src="data:text/javascript,window.cppiSvgRan%20%3D%20true%3B"></script></p></svg>'));
+    $response->addCommand(new AddJsCommand([['src' => 'data:text/javascript,window.cppiAddJsRan%20%3D%20true%3B']]));
     $response->addAttachments(['library' => ['commerce_payment_page_integrity_test/ajax_unauthorized']]);
     return $response;
   }

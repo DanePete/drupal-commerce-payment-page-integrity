@@ -330,6 +330,28 @@ class IntegrityCheckTest extends IntegrityKernelTestBase {
   }
 
   /**
+   * A script tag the parser could not place is a finding, never "ok".
+   */
+  public function testScriptHiddenFromParserIsFinding(): void {
+    $check = $this->container()->get(IntegrityCheck::class);
+    $check->run('cron');
+    $inventory = $this->container()->get(ScriptInventory::class);
+    $reviewer = $this->createUser();
+    foreach ($inventory->list([], NULL) as $record) {
+      $inventory->authorize($record->id, 'Part of the made-up checkout.', $reviewer);
+    }
+    $this->acceptBaselines($reviewer);
+    $this->assertSame('ok', $check->run('cron')['status']);
+
+    // A browser, which parses noscript as raw text, runs steal(); a parser
+    // without scripting reads it as the content of a style element.
+    $this->pageScripts .= '<noscript><style></noscript><script>steal()</script></style></noscript>';
+    $summary = $check->run('cron');
+    $this->assertSame('findings', $summary['status'], 'A script the parser could not place is a finding.');
+    $this->assertSame(3, $this->openAlerts()['unparsed_script'] ?? 0, 'One alert per page.');
+  }
+
+  /**
    * Scripts left out of the inventory are never reported as all authorized.
    *
    * Past the limit of unreviewed inline scripts (or external URLs with query
